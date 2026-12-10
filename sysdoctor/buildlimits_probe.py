@@ -1,0 +1,194 @@
+"""Own sysdoctor's fixed read-only buildlimits probes and JSON validation."""
+
+import json
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - bounded fixed read-only probes.
+import typing as typ
+
+WINDOW_SECONDS = 900
+MAX_RECORDS = 10000
+MAX_PROBE_BYTES = 16 * 1024 * 1024
+STATUS_COMMAND = ("build-limits-status", "--json")
+METRICS_COMMAND = (
+    "build-limits-metrics",
+    "--since",
+    "15m",
+    "--max-records",
+    str(MAX_RECORDS),
+    "--json",
+)
+ALLOWED_COMMANDS = frozenset({STATUS_COMMAND, METRICS_COMMAND})
+
+
+def decode_document(text: str) -> dict[str, object] | None:
+    """Decode one finite JSON object without accepting partial or malformed data.
+
+    Parameters
+    ----------
+    text : str
+        Complete command output or a bounded cache document.
+
+    Returns
+    -------
+    dict[str, object] | None
+        The decoded object, or ``None`` when it cannot be safely interpreted.
+
+    Examples
+    --------
+    >>> decode_document("[]") is None
+    True
+    """
+    try:
+        document: object = json.loads(text)
+        json.dumps(document, allow_nan=False)
+    except ValueError, TypeError, RecursionError:
+        return None
+    if not isinstance(document, dict):
+        return None
+    return {key: value for key, value in document.items() if isinstance(key, str)}
+
+
+def probe(
+    argv: tuple[str, ...], timeout: float
+) -> tuple[int, dict[str, object] | None, str | None]:
+    """Run an allowlisted probe without exposing stderr or raw error details.
+
+    Parameters
+    ----------
+    argv : tuple[str, ...]
+        Exactly ``STATUS_COMMAND`` or ``METRICS_COMMAND``; CLI arguments cannot
+        choose a different command or change the journal query bounds.
+    timeout : float
+        Positive, bounded per-command budget validated by the companion.
+
+    Returns
+    -------
+    tuple[int, dict[str, object] | None, str | None]
+        Exit status, decoded document, and a fixed error token if unavailable.
+
+    Examples
+    --------
+    An unrecognized command is rejected before process creation:
+
+    >>> probe(("unsupported",), 3.0)
+    (-1, None, 'unsupported-probe')
+    """
+    if argv not in ALLOWED_COMMANDS:
+        return -1, None, "unsupported-probe"
+    try:
+        result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed allowlist only.
+            argv, capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except subprocess.TimeoutExpired:
+        return -1, None, "timeout"
+    except OSError:
+        return -1, None, "command-unavailable"
+    except UnicodeError:
+        return -1, None, "invalid-encoding"
+    if len(result.stdout) > MAX_PROBE_BYTES:
+        return result.returncode, None, "oversized-response"
+    document = decode_document(result.stdout)
+    return result.returncode, document, None if document is not None else "invalid-json"
+
+
+def is_counter(value: object) -> typ.TypeGuard[int]:
+    """Recognize non-negative integer counters without accepting boolean flags.
+
+    Parameters
+    ----------
+    value : object
+        A counter decoded from JSON.
+
+    Returns
+    -------
+    bool
+        Whether the observation is an integer counter rather than a flag.
+
+    Examples
+    --------
+    >>> is_counter(False)
+    False
+    >>> is_counter(0)
+    True
+    """
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, int) and value >= 0
+
+
+def _valid_live(data: dict[str, object] | None) -> bool:
+    """Check the established health and slot fields, allowing older supervisors.
+
+    Returns
+    -------
+    bool
+        Whether health and non-negative slot counts have valid types.
+    """
+    if data is None or not isinstance(data.get("healthy"), bool):
+        return False
+    capacity = data.get("capacity")
+    if not is_counter(capacity) or capacity == 0:
+        return False
+    return is_counter(data.get("held"))
+
+
+def live_status(timeout: float) -> dict[str, object]:
+    """Preserve readable unhealthy status instead of hiding its diagnostics.
+
+    Parameters
+    ----------
+    timeout : float
+        Positive, bounded per-command budget validated by the companion.
+
+    Returns
+    -------
+    dict[str, object]
+        The version-one live envelope; failed probes are explicitly unavailable.
+
+    Examples
+    --------
+    ``live_status(3.0)["status"]`` is ``"ok"`` for readable unhealthy exit-one
+    documents, while their ``data.healthy`` remains ``False``.
+    """
+    code, data, error = probe(STATUS_COMMAND, timeout)
+    healthy = data.get("healthy") if data is not None else None
+    if code not in {0, 1}:
+        error = error or "status-query-failed"
+    elif not _valid_live(data):
+        error = error or "invalid-status"
+    elif code == 1 and healthy is True:
+        error = "status-exit-mismatch"
+    return {
+        "status": "ok" if error is None else "unavailable",
+        "exit_code": code,
+        "data": data if error is None else None,
+        "error": error,
+    }
+
+
+def valid_report(value: object) -> bool:
+    """Require the fixed query window, record cap, and truncation metadata.
+
+    Parameters
+    ----------
+    value : object
+        Candidate summary after its raw ``history`` field has been removed.
+
+    Returns
+    -------
+    bool
+        Whether the summary belongs to the bounded fifteen-minute query.
+
+    Examples
+    --------
+    >>> valid_report({"window_seconds": 900, "records": 0, "truncated": False})
+    True
+    """
+    if not isinstance(value, dict):
+        return False
+    window = value.get("window_seconds")
+    if not is_counter(window) or window != WINDOW_SECONDS:
+        return False
+    if "history" in value or not isinstance(value.get("truncated"), bool):
+        return False
+    records = value.get("records")
+    return is_counter(records) and records <= MAX_RECORDS

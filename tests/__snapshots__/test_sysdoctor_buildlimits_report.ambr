@@ -1,0 +1,13 @@
+# serializer version: 1
+# name: test_healthy_blocked_admission_is_not_displayed_as_ready
+  'Healthy; blocked (not ready); operator recovery needed; 4/4 slots held; running 0, draining 0, server-drain 4, queued 7'
+# ---
+# name: test_latency_and_outcomes_do_not_confuse_source_failures_with_daemon_faults
+  dict({
+    'Compile latency': '15m; cached, age 10s; wait samples 6, p50/p90/p99/max 0.1/0.5/1/2s; runtime p90/p99 1.2/2.3s; queue window max 9',
+    'Compile outcomes': '15m; cached, age 10s; requests completed 3, failed 2, cancelled 1; daemon internal errors 0, pool failures 0; adapter self-reported completed 60, refused 1, connect timeout 2, supervisor lost 3, interrupted 4; busy retry max 3; direct fallbacks 1 (fallback ratio 25.0%); health/cache transitions 1/2',
+  })
+# ---
+# name: test_pressure_counter_snapshots_are_labelled_as_lifetime_maxima
+  '15m; cached, age 10s; listener paused no; completed pause p90 0.3s; listener errors emfile=1; latest retained/budget 1/100; lifetime high-water FD 200, queue 394; drain observed lifetime max: terminate attempts/failures/recoveries 400/2/1'
+# ---

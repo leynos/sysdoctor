@@ -18,6 +18,10 @@ ignore = [
   # External environment variables retain their published spelling.
   '\bNO_COLOR\b',
   '\bCARGO_TERM_COLOR\b',
+  # The mold linker, its `ld.mold` helper, the `MOLD_JOBS` variable, and the
+  # identifiers derived from them retain the tool's published spelling.
+  '(?:^|[^A-Za-z])[Mm]old(?:$|[^A-Za-z])',
+  '(?:^|[^A-Za-z])MOLD(?:$|[^A-Za-z])',
 ]
 
 [files]
