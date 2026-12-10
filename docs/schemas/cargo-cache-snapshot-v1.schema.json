@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/leynos/sysdoctor/blob/main/docs/schemas/cargo-cache-snapshot-v1.schema.json",
+  "title": "Cargo cache sampled lock snapshot, version 1",
+  "description": "Diagnostic snapshot. Wait durations are spans across sampled observations, not exact lock acquisition latency. A null count means the observer could not establish that value; it is never an empty queue. PIDs are local diagnostic fields and must never become metric labels.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "status",
+    "state_status",
+    "sampled_at_monotonic",
+    "duration_kind",
+    "locks"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "partial",
+        "unavailable"
+      ]
+    },
+    "state_status": {
+      "enum": [
+        "ok",
+        "reset",
+        "unavailable",
+        "contended"
+      ]
+    },
+    "sampled_at_monotonic": {
+      "type": "number",
+      "minimum": 0
+    },
+    "duration_kind": {
+      "const": "sampled_wait_span"
+    },
+    "locks": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "status",
+          "exclusive_holders",
+          "shared_holders",
+          "holder_pids",
+          "queue_depth",
+          "requested_read_waiters",
+          "requested_write_waiters",
+          "oldest_observed_wait_seconds",
+          "wait_status"
+        ],
+        "properties": {
+          "name": {
+            "enum": [
+              ".package-cache",
+              ".package-cache-mutate"
+            ]
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "missing",
+              "unavailable",
+              "partial"
+            ]
+          },
+          "exclusive_holders": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "shared_holders": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "holder_pids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxItems": 32
+          },
+          "queue_depth": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "requested_read_waiters": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "requested_write_waiters": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "oldest_observed_wait_seconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "wait_status": {
+            "enum": [
+              "observed",
+              "none",
+              "unknown"
+            ]
+          }
+        }
+      },
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": ".package-cache"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": ".package-cache-mutate"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}
