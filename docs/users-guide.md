@@ -1,105 +1,323 @@
-# sysdoctor Users' Guide
+# sysdoctor users' guide
 
-## Quality Gates
+`sysdoctor` is a read-only health dashboard for Linux build and agent hosts. It
+reports host resources, user and system service state, compile admission, Cargo
+package-cache lock queues, agent activity, and cleanup scheduling in one table
+or one JSON document. It never changes a service, takes a lock, or starts a
+build.
 
-Before the first quality-gate run, initialize Git at the generated project root
-with `git init`. Python source discovery and Markdown table formatting use Git
-repository metadata.
+The package installs three commands:
 
-Generated projects use `make all` as the standard local quality gate. It runs
-these targets in order:
+- `sysdoctor` renders the dashboard.
+- `sysdoctor-cargo-cache` samples Cargo's package-cache locks.
+- `sysdoctor-buildlimits` reads build-limits status and a bounded journal
+  summary.
 
-- `build`: create the local virtual environment and install development
-  dependencies with `uv sync --group dev`.
-- `check-fmt`: check Ruff formatting for Python sources and, when Rust is
-  enabled, `cargo fmt` for the Rust extension.
-- `lint`: run `lint-python` and, when Rust is enabled, `lint-rust`.
-- `typecheck`: run `ty check`.
-- `test`: run pytest and, when Rust is enabled, Rust tests.
-- `spelling`: regenerate `typos.toml` and check repository-wide spelling.
+The dashboard runs the other two commands itself. Run them directly only to
+inspect their raw output.
 
-Run `make markdownlint` separately to lint Markdown and run the same spelling
-gate. Run `make audit` separately to check dependencies with `pip-audit` and,
-when Rust is enabled, `cargo audit`.
+## Install from a checkout
 
-The Python baseline is `3.14` (minimum: 3.12).
+The tool requires Linux and Python 3.14 or newer. It uses only the Python
+standard library at runtime. With [uv](https://docs.astral.sh/uv/) installed,
+run this from a checkout:
 
-Git discovers Python sources from tracked and untracked files, including hidden
-action directories. `lint-python` runs Ruff 0.16.8 and Interrogate for 100%
-docstring coverage, followed by the pinned base Pylint (`PYLINT_VERSION`). It
-uses the interpreter selected for the baseline:
+```bash
+uv tool install --python 3.14 .
+```
 
-uv-managed CPython 3.14 (`PYLINT_PYTHON`)
+uv places the three commands in its tool directory, normally `~/.local/bin`.
+Confirm that the directory is on `PATH`:
 
-The base sweep keeps `syntax-error` enabled, so a module that the interpreter
-cannot parse fails linting rather than being skipped.
+```bash
+command -v sysdoctor sysdoctor-cargo-cache sysdoctor-buildlimits
+```
 
-The DF12 Python Lints v0.4.0 Pylint plugin adds its configured project rules.
-DF12 Pylint, Ambrleaks, Skylos, Vulture, and the duplication detector run as
-isolated tools on Python 3.14. Ambrleaks checks `tests/`; Skylos checks the
-repository, and Vulture checks test helpers. The duplication gate installs its
-pinned Nose detector with the shared verified installer before checking
-duplication families. `make lint-actions` validates GitHub Actions sources with
-actionlint, action-validator, yamllint, and shellcheck.
+To use a virtual environment instead, run `uv sync` and invoke the commands with
+`uv run`, for example `uv run sysdoctor`.
 
-Ruff and `ty` run as isolated tools on Python 3.14; `ty` is pinned to 0.0.56.
-The Makefile pins mdtablefix to 0.6.1 for Markdown table formatting. CI
-installs these CLI tools and runs `make markdownlint`.
+Run the commands as the user whose sessions and user services are being
+inspected. Each probe that needs a missing capability reports unavailable data
+instead of failing the whole dashboard.
 
-The spelling target regenerates `typos.toml` from the live shared dictionary
-and the `typos.local.toml` overlay on every run, so `typos.toml` is never drift
-checked in continuous integration. Run `make spelling` directly when updating
-documentation; commit the regenerated `typos.toml`. An ignored local cache
-remains usable when the shared source is temporarily offline.
+## Run the dashboard
 
-Pytest discovery is limited to the top-level `tests/` tree. Keep generated
-project unit tests there rather than in package module directories or
-`unittests/` subdirectories, because CI coverage runs through xdist-backed
-SlipCover support.
+Print one snapshot:
 
-When the Rust extension is enabled, `lint-rust` runs:
+```bash
+sysdoctor
+```
 
-- `cargo doc` with warnings denied;
-- `cargo clippy` with the generated Clippy configuration; and
-- Whitaker with `whitaker --all`.
+Refresh it every five seconds. The Cargo cache row needs repeated samples to
+track waiters, so `watch` also maintains that evidence:
 
-The generated Makefile never installs Whitaker; it fails with a clear error
-when the wrapper is missing. Install it yourself with `whitaker-installer` (see
-<https://github.com/leynos/whitaker>) before running local Rust linting.
+```bash
+watch -n 5 sysdoctor
+```
 
-## Dependency Auditing
+Emit structured output for scripts:
 
-Run `make audit` to check generated project dependencies for known
-vulnerabilities. All generated projects run `pip-audit` against the Python
-environment created by `uv sync --group dev`. CI skips `make audit` for
-Dependabot pull requests; a weekly scheduled audit on the default branch is the
-compensating control. Rust-enabled projects also run `cargo audit` from the
-`rust_extension` crate directory.
+```bash
+sysdoctor --json
+```
 
-## Scheduled Mutation Testing
+Table 1 lists the options.
 
-The `.github/workflows/mutation-testing.yml` workflow runs mutation testing
-daily at 09:30 UTC and can also be started manually from GitHub Actions. Adjust
-the generated cron schedule to stagger it against other repositories.
+| Option         | Default        | Range                 | Meaning                                      |
+| -------------- | -------------- | --------------------- | -------------------------------------------- |
+| `--sample`     | 3 seconds      | 0.05 to 10 seconds    | CPU, swap, and mold linker sampling window.  |
+| `--timeout`    | 3 seconds      | above 0 to 30 seconds | Per-command timeout for each external probe. |
+| `--log-window` | 5 minutes      | above 0 to 60 minutes | Window for Lody log signals.                 |
+| `--width`      | terminal width | at least 40 columns   | Table width.                                 |
+| `--json`       | off            | not applicable        | Print one JSON document instead of a table.  |
 
-For projects whose minimum Python version is 3.13 or newer, the workflow runs
-mutmut against `sysdoctor/`. The Python mutation job is omitted for
-older baselines because the shared workflow helpers require Python 3.13 or
-newer.
+_Table 1: `sysdoctor` options._
 
-## Rust Test Behaviour
+An out-of-range value is rejected with a usage error and exit status 2.
+Pressing Ctrl-C ends the command quietly with exit status 130. A completed run
+exits with status 0 even when individual rows are unavailable, so read the rows
+rather than the exit status to judge host health.
 
-Rust-enabled projects use `cargo nextest run` when `cargo-nextest` is
-available. If `cargo-nextest` is not installed, the generated `test` target
-falls back to `cargo test`. Rust documentation tests still run through
-`cargo test --doc`.
+## Read the dashboard
 
-If cargo is missing from the local environment, generated Rust test targets
-fail early with a clear error instead of falling through to an unusable `cargo`
-invocation.
+Each row has an area and an assessment. A row that cannot be established says
+so, usually with `Unavailable:` and a reason. It never reports a missing value
+as zero or an empty queue. Table 2 groups the rows.
 
-## Cleaning Local State
+| Area             | Rows                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ |
+| Host resources   | Host memory, Swap, CPU, Disk `/`, Disk `/tmp`, Pressure metrics.                                             |
+| Lody daemon      | Lody, Lody memory, Lody log signals, Lody instance.                                                          |
+| CodeGraph engine | CodeGraph, CodeGraph activity.                                                                               |
+| Agents           | Claude agents, Codex agents.                                                                                 |
+| Build limits     | Compile admission, Compiler descriptors, Compile cache, Compile latency, Compile outcomes, Compile pressure. |
+| Build tooling    | sccache, Compiler memory, Mold linker, Cargo cache.                                                          |
+| Cleanup          | Rust cleanup, Cleanup activity.                                                                              |
 
-Run `make clean` to remove local build and cache outputs, including `.venv`,
-`.uv-cache`, `.uv-tools`, Python cache directories, coverage outputs, and Rust
-`target` output when the Rust extension is enabled.
+_Table 2: Dashboard rows by area._
+
+### Services
+
+The Lody daemon, build-limits units, sccache, and the Rust cleanup service and
+timer are queried through the owner's user systemd manager. The CodeGraph
+engine is queried through the system manager. A failed probe of either manager
+leaves the results from the other intact.
+
+### Build limits
+
+The build-limits rows separate supervisor health, admission readiness, cache
+state, and recent metrics. A healthy but saturated pool can be ready while
+requests queue. Cached metrics can be stale or unavailable independently of
+live status.
+
+### Agents
+
+The Claude and Codex rows count top-level and sub-agent turns across the
+current user's live native runtimes.
+
+- Active includes tool and API waits. Retained completed turns count as idle.
+- Missing or ambiguous evidence is unknown.
+- Codex children are counted from live workers' open native rollouts, because
+  several agents can share one process.
+- Claude uses the latest project transcript only when exactly one live Claude
+  process owns that working directory. Child evidence older than a completed
+  parent is unknown.
+- Other processes' arguments and conversation text are never printed.
+- Lifecycle lookup reads at most 32 MiB backwards from the end of each file, so
+  an unavailable lifecycle marker stays unknown.
+
+### Mold linker
+
+The mold row polls `ld.mold` links for all users across the `--sample` window,
+sharing that window with the CPU and swap rows. It treats each link's forked
+`ld.mold` helper as part of that link, and reports the links seen, average and
+peak concurrency, and threads. A link whose worker stays single-threaded
+throughout is probably waiting on the `MOLD_JOBS` lock, although a link seen
+only briefly may have just started.
+
+### Lody memory
+
+The Lody memory row starts with the daemon's current WebAssembly memory size,
+measured from its address-space map. The largest allocation is the heap, which
+can grow to 4096 MiB and never shrinks, so only a restart reclaims it. The rest
+of the row comes from the daemon's `[event-loop]` journal lines or, when the
+unit runs Lody's supervisor, from the worker's lines in `~/.lody/logs`,
+including the newest part of rotated `.log.gz` archives.
+
+Lody writes these lines only when its event loop lags, so check the reading's
+age: there may be none soon after a restart. The row warns once the heap has
+reached 3584 MiB. If the map shows no WebAssembly memory, the warning uses the
+non-ArrayBuffer external figure (`external` minus `arrayBuffers`), which reads
+slightly higher.
+
+The row measures the worker, not the supervisor, and names both process
+identifiers. It says so when the worker is missing, ambiguous, or cannot be
+dated. A log that cannot be read is reported as unavailable or partial, never
+as a quiet worker. A scan that discarded older content to stay within its 8 MiB
+per-log budget says so instead of claiming that the worker has logged nothing.
+
+### CodeGraph activity
+
+CodeGraph resources and indexing activity come from the dedicated system service
+`codegraph-engine.service` and its system journal. The activity row samples
+the last 30 records from the previous five minutes. A quiet tail does not prove
+that every worktree has been indexed: workspaces register when managed clients
+connect, and embeddings can continue building after structural indexing has
+finished.
+
+The probe runs non-interactive `sudo` against `journalctl`. It reports
+unavailable activity, rather than a quiet engine, when the permission is absent
+or rejected. See
+[Grant CodeGraph journal access](#grant-codegraph-journal-access).
+
+## JSON output
+
+`sysdoctor --json` prints one document with four top-level fields.
+
+- `timestamp` is the local collection time as an ISO 8601 string with a UTC
+  offset.
+- `assessments` maps each row's area to its rendered text, in display order.
+- `cargo_cache` is the version-1 snapshot described under
+  [Cargo cache locks](#cargo-cache-locks).
+- `buildlimits` is the version-1 build-limits snapshot described under
+  [Build-limits snapshot](#build-limits-snapshot).
+
+If a companion fails, times out, or prints a document that does not match its
+contract, the corresponding field holds an explicit unavailable envelope rather
+than a partial result. The rest of the dashboard still renders.
+
+## Cargo cache locks
+
+`sysdoctor-cargo-cache --json` reports Cargo's two package-cache locks:
+`.package-cache` and `.package-cache-mutate`. For each lock it reports granted
+shared and exclusive holders, the kernel-listed queue depth, and the oldest
+observed wait span. The dashboard displays these in its Cargo cache row and
+includes the snapshot as `cargo_cache` in `--json` output.
+
+The sampler locates locks by device and inode in `/proc/locks`, never by file
+name alone. It resolves Cargo's home from `CARGO_HOME`, falling back to
+`~/.cargo`. The snapshot follows the
+[version-1 schema](schemas/cargo-cache-snapshot-v1.schema.json). Table 3 lists
+the top-level fields.
+
+| Field                  | Meaning                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------ |
+| `version`              | Always `1`.                                                                          |
+| `status`               | `ok`, `partial`, or `unavailable` for the whole sample.                              |
+| `state_status`         | `ok`, `reset`, `contended`, or `unavailable` for the wait-tracking state.            |
+| `sampled_at_monotonic` | Monotonic clock reading for this sample, in seconds.                                 |
+| `duration_kind`        | Always `sampled_wait_span`: spans are observations, not acquisition latencies.       |
+| `locks`                | Exactly two entries, each with holders, queue depth, waiter counts, and wait status. |
+
+_Table 3: Cargo cache snapshot fields._
+
+Read the wait figures with these limits in mind:
+
+- A first sample starts every span at zero.
+- Reboots, process identity changes, and gaps over 60 seconds reset
+  continuity.
+- Acquisitions between samples may be missed, so an observed span is not an
+  exact or guaranteed minimum duration for a single wait.
+- Process age is never reported as lock-wait age.
+- Missing or inaccessible observations stay unknown, and a `null` count is never
+  an empty queue.
+- Compatible shared holders alone do not indicate a queue.
+
+The sampler does not acquire Cargo locks or alter builds. It lists at most 32
+holder process identifiers per lock and never prints command lines or
+environments.
+
+## Build-limits snapshot
+
+`sysdoctor-buildlimits --json` reads live build-limits status on every
+invocation and a bounded summary of the build-limits journal. `--timeout` sets
+the per-probe timeout, defaulting to 3 seconds with a maximum of 30. Without
+`--json`, it prints one `Area: assessment` line per row.
+
+The snapshot has four top-level fields: `version` (always `1`), `live`,
+`metrics`, and `assessments`. `live` holds the status, exit code, decoded data,
+and error token of the status probe. `metrics` holds the status, collection
+time, age in seconds, error token, and summarized report of the journal query.
+`assessments` holds the six rows that `sysdoctor` displays: Compile admission,
+Compiler descriptors, Compile cache, Compile latency, Compile outcomes, and
+Compile pressure.
+
+The journal query uses a fixed 15-minute window and caps its input at 10,000
+records. Truncation is explicit, because aggregates may omit older records.
+Missing values stay unknown, and absent optional pressure data means that there
+were no pressure observations. Lifetime high-water marks and drain counters
+describe observed cumulative snapshots, not changes inside the 15-minute
+window. Adapter metrics are self-reported, and direct-fallback counts are not
+cache-hit rates.
+
+## State and cache files
+
+Both companions keep disposable private state below
+`$XDG_CACHE_HOME/sysdoctor/`. When the variable is unset or relative, they use
+`~/.cache/sysdoctor/` instead.
+
+- `cargo-cache.json` records waiter identities between samples. It is bounded
+  to 1 MiB and 4,096 identities, in a directory with mode `0700` and a file
+  with mode `0600`.
+- `buildlimits-metrics.json` caches the summarized journal report for up to 60
+  seconds. Retries after a failed query are throttled to once per minute.
+
+The lock and attempt marker must be secured before a journal query starts. If
+cache storage is unavailable, the query is skipped. Failed queries or failed
+result writes leave prior data explicitly stale or unconfirmed, with its age
+when known, or unavailable. Corrupt or oversized state is discarded and
+reported as `reset`. Removing the directory loses only continuity evidence, so
+it is always safe to delete.
+
+## Grant CodeGraph journal access
+
+The CodeGraph activity row reads the engine's system journal with
+`sudo -n -- /usr/bin/journalctl`. The command is fixed:
+
+```plaintext
+/usr/bin/journalctl --system -u codegraph-engine.service --since -5min --no-pager -n 30 -o json
+```
+
+Grant only that command, for the user who runs `sysdoctor`, in a root-owned
+sudoers drop-in with mode `0440`, validated with `visudo -cf` before
+installation. A grant of the following shape, with `example` standing for that
+user, matches the argument vector exactly and uses no wildcard:
+
+```plaintext
+example ALL=(root) NOPASSWD: NOSETENV: /usr/bin/journalctl --system \
+    -u codegraph-engine.service --since -5min --no-pager -n 30 -o json
+```
+
+sudoers reads the trailing backslash as a line continuation.
+
+The grant gives neither general journal access nor service control. Remove it
+if the dashboard no longer needs to read the engine's journal. The package does
+not install it: provision it with the host's configuration management.
+
+## Limits
+
+- Every external read passes through one allowlist that accepts only fixed
+  `systemctl show`, `journalctl`, `sudo` journal, and companion vectors. A
+  widened or malformed vector reports an unavailable probe without starting a
+  process.
+- Probe output is buffered in memory, and each probe is bounded by `--timeout`.
+- Counters such as limit events belong to the current service instance and are
+  cumulative, not rates.
+- History age includes local agent transcript activity rather than heartbeat
+  updates.
+- Linux process, cgroup, user systemd, and optional build-limits probes report
+  unavailable data when a capability is missing.
+
+## Command reference
+
+Use each command's `--help` for the full option list.
+
+| Command                                              | Exit status 0           | Exit status 2                                 |
+| ---------------------------------------------------- | ----------------------- | --------------------------------------------- |
+| `sysdoctor [options]`                                | A snapshot was printed. | A usage error.                                |
+| `sysdoctor-cargo-cache [--json]`                     | A snapshot was printed. | A usage error.                                |
+| `sysdoctor-buildlimits [--json] [--timeout SECONDS]` | A snapshot was printed. | A usage error or a timeout outside its range. |
+
+_Table 4: Command exit statuses._
+
+`sysdoctor` returns 130 when interrupted.

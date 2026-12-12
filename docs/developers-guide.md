@@ -1,6 +1,94 @@
 # Developer guide
 
-This guide explains the contributor workflow for the generated project.
+Read the [technical design](design-doc.md) for the architecture and its safety
+boundaries, the [repository layout](repository-layout.md) for module
+responsibilities, and the [users' guide](users-guide.md) for operation. This
+guide explains the contributor workflow.
+
+## Source import
+
+The tool was imported from the private `dev-env-rocky` repository at revision
+`14aeecd4bffa20b1437cc1096ae5b5a256ab8ef4`. It originally shipped through that
+repository's `lody_diagnostics` role as three extensionless launchers and
+twenty-two private modules copied flat into `~/.local/bin`. See the
+[migration guide](migration-guide.md) for the mapping from those files to this
+package.
+
+The import preserves behaviour. Three changes follow from the new layout and
+are the only intended differences:
+
+- Modules import one another as `sysdoctor.<module>` rather than by bare name.
+- The dashboard starts its two companions with `python -P -m <module> --json`
+  in its own interpreter instead of running a sibling script by path. The
+  allowlist in `sysdoctor/command.py` accepts exactly that vector for the two
+  modules in `COMPANION_MODULES`; `companion_command` is the one place that
+  builds it. `-P` keeps the working directory off the import path, so only the
+  installed package can satisfy the module name.
+- The launchers became console scripts declared under `[project.scripts]`:
+  `sysdoctor` runs `sysdoctor.cli:main`, which maps `KeyboardInterrupt` to exit
+  status 130, `sysdoctor-buildlimits` runs
+  `sysdoctor.buildlimits_collect:main`, and `sysdoctor-cargo-cache` runs
+  `sysdoctor.cargo_cache:main`.
+
+`sysdoctor/buildlimits_cli.py` exists only so that
+`python -m sysdoctor.buildlimits_cli` can run the collector. The collector sits
+at the 400-line module limit, so it cannot carry its own `__main__` guard.
+
+The runtime uses only the Python standard library. Hypothesis supplies the
+property tests and Syrupy preserves the build-limits report snapshot. Tests
+remain under top-level `tests/` and import the package, not a directory of
+scripts. Python 3.14 syntax is in use, including unparenthesized multi-exception
+`except` clauses, which the pinned Ruff formatter produces for a 3.14 target.
+
+## Tests
+
+Tests build synthetic procfs trees, journal replies, and cache directories in
+`tmp_path`. None probes the host's service managers, and the sudoers grant is
+never exercised. Keep it that way: a test that reads the real `/proc`, journal,
+or cache is a defect.
+
+- Bound every loop and sample a bounded number of Hypothesis examples. The
+  suite is run under a memory cap in constrained environments, for example
+  `systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0 make test`.
+- `tests/test_sysdoctor_command_properties.py` pins an independent model of the
+  probe allowlist. Change the model and the allowlist together, in one commit.
+- `tests/test_sysdoctor_cli.py` checks that every declared console script
+  resolves, and runs each installed command's `--help` from an unrelated
+  directory.
+
+## Static analysis exceptions
+
+Only `sysdoctor/command.py` and `sysdoctor/buildlimits_probe.py` import
+`subprocess`. Each validates its complete argument vector before execution and
+carries a narrow `# ruff: ignore[...]` directive that says why. Widening an
+allowlist is a reviewed change, not an incidental edit. Tests that start a
+process carry the same style of annotation.
+
+Ruff ignores `DOC201` and `DOC501` in test modules, because nested fakes and
+fixtures carry one-line docstrings and a Returns or Raises section on each
+would restate its body.
+
+### Import duplication follow-up
+
+The duplication gate scores the whole checkout with the strict `top = 0`
+setting. The source import contains repeated arrangements that guard separate
+contracts, plus a few production families copied unchanged, so each reviewed
+family is recorded in `tool.duplication_gate.allow` with a reason, the imported
+locations, and a link to this section.
+
+Treat these entries as an import baseline, not as permission to add
+duplication. Reduce the baseline in focused refactors:
+
+- Consolidate the companion snapshot fixtures shared by the cache, write, and
+  probe tests, keeping each contract's assertions visible in its test.
+- Parameterize the near-identical Lody memory and log-scan scenarios.
+- Review the `buildlimits` formatting helpers and the procfs readers in
+  `procfs.py` and `lody_worker.py` for a behaviour-preserving shared helper.
+- Retain the allowlist model in the command property tests as a deliberate
+  second copy.
+
+Run `make lint` and `make test` after each refactor. Do not replace entries
+with directory exclusions or a higher threshold.
 
 ## Local workflow
 

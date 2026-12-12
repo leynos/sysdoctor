@@ -1,15 +1,22 @@
 [project]
 name = "sysdoctor"
 version = "0.1.0"
-description = "sysdoctor package"
+description = "Read-only Linux health diagnostics for build and agent hosts"
 readme = "README.md"
 requires-python = ">=3.14"
 license = { text = "ISC" }
 dependencies = []
 
+[project.scripts]
+sysdoctor = "sysdoctor.cli:main"
+sysdoctor-buildlimits = "sysdoctor.buildlimits_collect:main"
+sysdoctor-cargo-cache = "sysdoctor.cargo_cache:main"
+
 [dependency-groups]
 dev = [
+    "hypothesis>=6.0,<7",
     "pytest",
+    "syrupy>=6.0,<7",
     "interrogate",
     "pip-audit",
     "ruff==0.16.8",
@@ -87,7 +94,9 @@ extend-ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "**/__init__.py" = ["RUF067"]
-"**/test_*.py" = ["S101", "PLR0913", "PLR0917", "PLR2004", "PLR6301"]
+# Nested fakes and fixtures in tests carry one-line docstrings; a Returns or
+# Raises section on each would restate its body.
+"**/test_*.py" = ["S101", "PLR0913", "PLR0917", "PLR2004", "PLR6301", "DOC201", "DOC501"]
 "tests/steps/*.py" = ["S101", "PLR0913", "PLR0917", "PLR2004", "PLR6301"]
 
 [tool.ruff.lint.flake8-import-conventions]
@@ -318,6 +327,264 @@ min-size = 24
 surface = "all"
 top = 0
 exclude = [".venv/**", ".uv-cache/**", ".uv-tools/**", ".tools/**", ".git/**"]
+
+# Import baseline: reviewed duplicate families from the source import. See
+# docs/developers-guide.md#import-duplication-follow-up before adding entries.
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_report.py::_history", "tests/test_sysdoctor_buildlimits_report.py::test_adapter_outcomes_follow_the_producer_schema", "tests/test_sysdoctor_buildlimits_report.py::test_empty_window_preserves_unknown_distributions_and_observed_zero_counts", "tests/test_sysdoctor_buildlimits_report.py::test_latency_and_outcomes_do_not_confuse_source_failures_with_daemon_faults", "tests/test_sysdoctor_buildlimits_report.py::test_pressure_counter_snapshots_are_labelled_as_lifetime_maxima", "tests/test_sysdoctor_buildlimits_report.py::test_truncation_and_stale_age_accompany_every_historical_row"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_report.py:83-150, tests/test_sysdoctor_buildlimits_report.py:296-317, tests/test_sysdoctor_buildlimits_report.py:244-264, tests/test_sysdoctor_buildlimits_report.py:279-293, tests/test_sysdoctor_buildlimits_report.py:229-241, tests/test_sysdoctor_buildlimits_report.py:267-276. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_report.py::_live", "tests/test_sysdoctor_buildlimits_report.py::test_descriptor_counts_and_cache_recovery_remain_separate", "tests/test_sysdoctor_buildlimits_report.py::test_descriptor_sample_error_does_not_become_a_zero_sample", "tests/test_sysdoctor_buildlimits_report.py::test_healthy_blocked_admission_is_not_displayed_as_ready", "tests/test_sysdoctor_buildlimits_report.py::test_legacy_status_does_not_infer_readiness_from_health", "tests/test_sysdoctor_buildlimits_report.py::test_producer_text_cannot_inject_a_terminal_escape", "tests/test_sysdoctor_buildlimits_report.py::test_saturation_remains_usable_admission", "tests/test_sysdoctor_buildlimits_report.py::test_unknown_numeric_fields_never_become_observed_zeros"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_report.py:41-80, tests/test_sysdoctor_buildlimits_report.py:193-213, tests/test_sysdoctor_buildlimits_report.py:167-179, tests/test_sysdoctor_buildlimits_report.py:153-164, tests/test_sysdoctor_buildlimits_report.py:216-226, tests/test_sysdoctor_buildlimits_report.py:340-350, tests/test_sysdoctor_buildlimits_report.py:182-190, tests/test_sysdoctor_buildlimits_report.py:354-360. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["sysdoctor/buildlimits.py::_latency", "sysdoctor/buildlimits.py::_outcomes", "sysdoctor/buildlimits.py::_prefix", "sysdoctor/buildlimits.py::_pressure"]
+reason = "Imported unchanged from the source repository as a parity import; the repeated structure is retained until a behaviour-preserving consolidation is reviewed. Imported locations: sysdoctor/buildlimits.py:262-294, sysdoctor/buildlimits.py:318-346, sysdoctor/buildlimits.py:228-246, sysdoctor/buildlimits.py:208-225. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_dashboard.py::_snapshot", "tests/test_sysdoctor_buildlimits_dashboard.py::test_companion_snapshot_preserves_blocked_admission_and_stale_history", "tests/test_sysdoctor_buildlimits_dashboard.py::test_incomplete_snapshot_cannot_be_treated_as_available", "tests/test_sysdoctor_buildlimits_dashboard.py::test_json_includes_the_same_buildlimits_snapshot_as_the_assessments"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_dashboard.py:14-40, tests/test_sysdoctor_buildlimits_dashboard.py:63-83, tests/test_sysdoctor_buildlimits_dashboard.py:43-60, tests/test_sysdoctor_buildlimits_dashboard.py:109-119. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_cargo_dashboard.py::_snapshot", "tests/test_sysdoctor_cargo_dashboard.py::test_companion_snapshot_requires_successful_exit", "tests/test_sysdoctor_cargo_dashboard.py::test_dashboard_describes_observation_span", "tests/test_sysdoctor_cargo_dashboard.py::test_json_retains_structured_cargo_snapshot"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_cargo_dashboard.py:47-71, tests/test_sysdoctor_cargo_dashboard.py:90-109, tests/test_sysdoctor_cargo_dashboard.py:15-32, tests/test_sysdoctor_cargo_dashboard.py:35-44. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "sysdoctor/lody.py"
+reason = "Imported unchanged from the source repository as a parity import; the repeated structure is retained until a behaviour-preserving consolidation is reviewed. Imported locations: sysdoctor/lody.py:278-320, sysdoctor/lody.py:62-94. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["sysdoctor/command.py", "tests/test_sysdoctor_command_properties.py"]
+reason = "The property suite pins an independent copy of the production allowlist contract so that a change to either side fails a test; the copies must not share code. Imported locations: sysdoctor/command.py:310-336, tests/test_sysdoctor_command_properties.py:302-317. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_companions.py::_snapshot", "tests/test_sysdoctor_companions.py::test_non_finite_constants_are_unavailable", "tests/test_sysdoctor_companions.py::test_non_string_status_values_report_unavailable", "tests/test_sysdoctor_companions.py::test_unusable_lock_rows_report_unavailable", "tests/test_sysdoctor_companions.py::test_valid_snapshot_survives_the_boundary"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_companions.py:18-41, tests/test_sysdoctor_companions.py:101-112, tests/test_sysdoctor_companions.py:73-83, tests/test_sysdoctor_companions.py:87-97, tests/test_sysdoctor_companions.py:50-53. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["sysdoctor/command.py", "tests/test_sysdoctor_command_properties.py"]
+reason = "The property suite pins an independent copy of the production allowlist contract so that a change to either side fails a test; the copies must not share code. Imported locations: sysdoctor/command.py:250-272, tests/test_sysdoctor_command_properties.py:276-289. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_dashboard.py", "tests/test_sysdoctor_cargo_dashboard.py"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_cargo_dashboard.py:47-71, tests/test_sysdoctor_buildlimits_dashboard.py:63-83. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_buildlimits_cache.py"
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:178-207, tests/test_sysdoctor_buildlimits_cache.py:205-232. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["sysdoctor/command.py::_is_allowed", "tests/test_sysdoctor_command_properties.py::_expected"]
+reason = "The property suite pins an independent copy of the production allowlist contract so that a change to either side fails a test; the copies must not share code. Imported locations: sysdoctor/command.py:205-228, tests/test_sysdoctor_command_properties.py:248-266. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_cache.py::_report", "tests/test_sysdoctor_buildlimits_cache.py::probes", "tests/test_sysdoctor_buildlimits_cache.py::test_truncated_history_metadata_survives_collection_and_cache_reuse"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:63-85, tests/test_sysdoctor_buildlimits_cache.py:144-162, tests/test_sysdoctor_buildlimits_cache.py:19-27. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_probe.py", "tests/test_sysdoctor_buildlimits_writes.py"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_writes.py:8-27, tests/test_sysdoctor_buildlimits_probe.py:9-27. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["sysdoctor/command.py::_is_systemctl", "tests/test_sysdoctor_command_properties.py::_expected_systemctl"]
+reason = "The property suite pins an independent copy of the production allowlist contract so that a change to either side fails a test; the copies must not share code. Imported locations: sysdoctor/command.py:231-251, tests/test_sysdoctor_command_properties.py:269-277. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["sysdoctor/lody_worker.py::_read_entry", "sysdoctor/procfs.py::read"]
+reason = "Imported unchanged from the source repository as a parity import; the repeated structure is retained until a behaviour-preserving consolidation is reviewed. Imported locations: sysdoctor/procfs.py:16-32, sysdoctor/lody_worker.py:46-60. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_command_properties.py::test_arbitrary_vectors_follow_the_pinned_model", "tests/test_sysdoctor_command_properties.py::test_mutations_of_valid_vectors_follow_the_pinned_model", "tests/test_sysdoctor_command_properties.py::test_plausible_vectors_are_decided_by_the_pinned_model"]
+reason = "Imported test scenarios keep explicit arrangements and semantic assertions for separate contracts. Imported locations: tests/test_sysdoctor_command_properties.py:219-227, tests/test_sysdoctor_command_properties.py:209-215, tests/test_sysdoctor_command_properties.py:231-237. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_dashboard.py", "tests/test_sysdoctor_cargo_dashboard.py"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_dashboard.py:3-11, tests/test_sysdoctor_cargo_dashboard.py:3-11. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_agents.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_agents.py:66-81, tests/test_sysdoctor_agents.py:115-121. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_report.py", "tests/test_sysdoctor_validation_properties.py"]
+reason = "Imported test scenarios keep explicit arrangements and semantic assertions for separate contracts. Imported locations: tests/test_sysdoctor_buildlimits_report.py:23-30, tests/test_sysdoctor_validation_properties.py:15-22. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_buildlimits_writes.py"
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_writes.py:67-76, tests/test_sysdoctor_buildlimits_writes.py:103-112. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["sysdoctor/buildlimits_collect.py", "sysdoctor/cargo_cache.py"]
+reason = "Imported unchanged from the source repository as a parity import; the repeated structure is retained until a behaviour-preserving consolidation is reviewed. Imported locations: sysdoctor/buildlimits_collect.py:4-10, sysdoctor/cargo_cache.py:5-11. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_cache.py", "tests/test_sysdoctor_buildlimits_writes.py"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:217-223, tests/test_sysdoctor_buildlimits_writes.py:46-52. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_cache.py", "tests/test_sysdoctor_buildlimits_writes.py"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:275-283, tests/test_sysdoctor_buildlimits_writes.py:38-46. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "sysdoctor/buildlimits.py"
+reason = "Imported unchanged from the source repository as a parity import; the repeated structure is retained until a behaviour-preserving consolidation is reviewed. Imported locations: sysdoctor/buildlimits.py:116-125, sysdoctor/buildlimits.py:177-186. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_lody_procfs.py::test_a_log_whose_stat_fails_is_unavailable_not_quiet", "tests/test_sysdoctor_lody_procfs.py::test_unlistable_log_directory_is_unavailable_not_quiet"]
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_procfs.py:173-179, tests/test_sysdoctor_lody_procfs.py:182-188. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_buildlimits_cache.py"
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:93-100, tests/test_sysdoctor_buildlimits_cache.py:170-177. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_cache.py", "tests/test_sysdoctor_buildlimits_writes.py"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:190-195, tests/test_sysdoctor_buildlimits_writes.py:44-49. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_lody_memory.py::test_latest_reading_ignores_journal_output_order", "tests/test_sysdoctor_lody_memory.py::test_warning_persists_after_a_lower_latest_reading"]
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_memory.py:122-129, tests/test_sysdoctor_lody_memory.py:146-153. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_codegraph.py", "tests/test_sysdoctor_lody_runner.py"]
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_codegraph.py:182-187, tests/test_sysdoctor_lody_runner.py:116-121. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_lody_memory.py::test_silent_empty_match_reports_none", "tests/test_sysdoctor_lody_memory.py::test_successful_probe_without_readings_reports_none"]
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_memory.py:171-177, tests/test_sysdoctor_lody_memory.py:180-186. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_cache.py", "tests/test_sysdoctor_buildlimits_writes.py"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:169-169, tests/test_sysdoctor_buildlimits_cache.py:239-239, tests/test_sysdoctor_buildlimits_cache.py:270-270, tests/test_sysdoctor_buildlimits_cache.py:319-319, tests/test_sysdoctor_buildlimits_writes.py:96-96. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_lody_runner.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_runner.py:281-287, tests/test_sysdoctor_lody_runner.py:299-305. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_agents.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_agents.py:44-50, tests/test_sysdoctor_agents.py:167-173. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_lody_runner.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_runner.py:173-179, tests/test_sysdoctor_lody_runner.py:282-288. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_agents.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_agents.py:66-70, tests/test_sysdoctor_agents.py:139-143. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_agents.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_agents.py:114-119, tests/test_sysdoctor_agents.py:138-143. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_agents.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_agents.py:65-70, tests/test_sysdoctor_agents.py:138-143. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_codegraph.py::probe", "tests/test_sysdoctor_lody_runner.py::probe"]
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_codegraph.py:182-185, tests/test_sysdoctor_lody_runner.py:116-119. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_buildlimits_cache.py"
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:175-180, tests/test_sysdoctor_buildlimits_cache.py:227-232. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_buildlimits_cache.py"
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:175-180, tests/test_sysdoctor_buildlimits_cache.py:255-260. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_lody_runner.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_runner.py:158-163, tests/test_sysdoctor_lody_runner.py:173-178. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_lody_runner.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_runner.py:158-163, tests/test_sysdoctor_lody_runner.py:250-255. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_lody_runner.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_runner.py:158-163, tests/test_sysdoctor_lody_runner.py:282-287. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_lody_runner.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_runner.py:158-163, tests/test_sysdoctor_lody_runner.py:300-305. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_lody_runner.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_runner.py:173-178, tests/test_sysdoctor_lody_runner.py:300-305. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_lody_runner.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_runner.py:250-255, tests/test_sysdoctor_lody_runner.py:300-305. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_cache.py::refuse_replace", "tests/test_sysdoctor_buildlimits_writes.py::refuse_replace"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:275-278, tests/test_sysdoctor_buildlimits_writes.py:38-41. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_dashboard.py", "tests/test_sysdoctor_companions.py"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_companions.py:126-131, tests/test_sysdoctor_buildlimits_dashboard.py:91-93. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_agents.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_agents.py:54-58, tests/test_sysdoctor_agents.py:129-133. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["sysdoctor/command.py", "tests/test_sysdoctor_command_properties.py"]
+reason = "The property suite pins an independent copy of the production allowlist contract so that a change to either side fails a test; the copies must not share code. Imported locations: sysdoctor/command.py:354-355, tests/test_sysdoctor_command_properties.py:324-325. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_buildlimits_cache.py"
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:310-312, tests/test_sysdoctor_buildlimits_cache.py:321-323. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_codegraph.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_codegraph.py:96-98, tests/test_sysdoctor_codegraph.py:171-173. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_lody_procfs.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_procfs.py:122-125, tests/test_sysdoctor_lody_procfs.py:143-146. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_command.py::refuse", "tests/test_sysdoctor_companions.py::refuse"]
+reason = "Imported test scenarios keep explicit arrangements and semantic assertions for separate contracts. Imported locations: tests/test_sysdoctor_command.py:222-224, tests/test_sysdoctor_companions.py:139-141. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_cache.py", "tests/test_sysdoctor_buildlimits_writes.py"]
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:92-94, tests/test_sysdoctor_buildlimits_writes.py:44-46. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "sysdoctor/buildlimits.py"
+reason = "Imported unchanged from the source repository as a parity import; the repeated structure is retained until a behaviour-preserving consolidation is reviewed. Imported locations: sysdoctor/buildlimits.py:116-118, sysdoctor/buildlimits.py:270-272. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "sysdoctor/buildlimits.py"
+reason = "Imported unchanged from the source repository as a parity import; the repeated structure is retained until a behaviour-preserving consolidation is reviewed. Imported locations: sysdoctor/buildlimits.py:177-179, sysdoctor/buildlimits.py:270-272. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["sysdoctor/buildlimits_collect.py", "sysdoctor/companions.py"]
+reason = "Imported unchanged from the source repository as a parity import; the repeated structure is retained until a behaviour-preserving consolidation is reviewed. Imported locations: sysdoctor/buildlimits_collect.py:166-167, sysdoctor/companions.py:120-121. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_buildlimits_cache.py"
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:190-192, tests/test_sysdoctor_buildlimits_cache.py:281-283. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_buildlimits_cache.py"
+reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:92-94, tests/test_sysdoctor_buildlimits_cache.py:215-217. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_lody_archives.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_archives.py:113-113, tests/test_sysdoctor_lody_archives.py:123-123, tests/test_sysdoctor_lody_archives.py:142-142. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_lody_archives.py"
+reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log arrangements for distinct measurement and failure contracts. Imported locations: tests/test_sysdoctor_lody_archives.py:129-129, tests/test_sysdoctor_lody_archives.py:141-141. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_cli.py"
+reason = "Imported test scenarios keep explicit arrangements and semantic assertions for separate contracts. Imported locations: tests/test_sysdoctor_cli.py:56-56, tests/test_sysdoctor_cli.py:65-65. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
 
 # Skylos treats test-classified paths as entry points, so Vulture supplies
 # dead-helper detection there. Names collected by pytest are entry points;

@@ -1,0 +1,320 @@
+"""Resolve the Lody worker process behind ``lody-daemon.service``.
+
+The unit's main process is Lody's ``daemon-runner`` supervisor, which launches
+the worker (``node ... lody start``) as a child and pipes the worker's console
+output, so neither the WebAssembly heap nor the worker's log lines belong to
+``MainPID``. This module finds the worker robustly and boundedly, and dates it
+from procfs so that a caller can attribute log lines to it (reading them is
+``sysdoctor.lody_logs``' job). Where the shape cannot be resolved it says so;
+it never substitutes another process.
+"""
+
+import dataclasses
+import os
+import re
+import typing as typ
+from pathlib import Path
+
+import sysdoctor.procfs as procfs_api
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+RUNNER_ARGUMENT = "daemon-runner"
+WORKER_ARGUMENT = "start"
+# The scan only runs for a runner and stops at this many process entries, so a
+# pathological host cannot stall the dashboard.
+SCAN_LIMIT = 100_000
+STAT_PARENT_INDEX = 1
+MIN_WORKER_ARGV = 2
+# Indexes count the fields after the command name: state, ppid, ... starttime.
+STAT_START_TICKS_INDEX = 19
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Worker:
+    """The process that holds Lody's WebAssembly heaps.
+
+    ``pid`` is ``None`` when it cannot be named; ``note`` then says why.
+    """
+
+    pid: str | None
+    runner: str | None = None
+    note: str = ""
+
+
+def _read_entry(path: Path) -> str | None:
+    """Read one process file, telling a vanished process from a refused read.
+
+    Returns
+    -------
+    str | None
+        The text; an empty string when the process has exited (a normal race
+        during a scan); ``None`` when the read was refused or failed.
+    """
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError, ProcessLookupError:
+        return ""
+    except OSError:
+        return None
+
+
+def _parent_of(stat: str) -> str | None:
+    """Read the parent PID from the text of a ``stat`` line.
+
+    Returns
+    -------
+    str | None
+        The parent PID, or ``None`` when the line is too short.
+    """
+    # The command name is parenthesized and may itself contain spaces, so
+    # fields are counted from the last closing parenthesis.
+    _, _, tail = stat.rpartition(")")
+    fields = tail.split()
+    return fields[STAT_PARENT_INDEX] if len(fields) > STAT_PARENT_INDEX else None
+
+
+def _is_worker_argv(argv: list[str]) -> bool:
+    """Recognize ``node [flags] <lody> start``, the runner's worker launch.
+
+    Returns
+    -------
+    bool
+        Whether the vector ends the way the runner's worker launch does.
+    """
+    return len(argv) >= MIN_WORKER_ARGV and argv[-1] == WORKER_ARGUMENT
+
+
+def _argv_of(raw: str) -> list[str]:
+    """Split raw ``cmdline`` text into its arguments.
+
+    Returns
+    -------
+    list[str]
+        The non-empty NUL-separated arguments.
+    """
+    return [part for part in raw.split("\0") if part]
+
+
+def _classify(pid: str, runner: str, proc_root: Path) -> bool | None:
+    """Decide whether a process entry is a worker launched by the runner.
+
+    Returns
+    -------
+    bool | None
+        Whether it is a child of the runner ending in ``start``; ``None`` when
+        procfs refused a read that was needed to decide.
+    """
+    stat = _read_entry(proc_root / pid / "stat")
+    if stat is None:
+        return None
+    if _parent_of(stat) != runner:
+        return False
+    cmdline = _read_entry(proc_root / pid / "cmdline")
+    return None if cmdline is None else _is_worker_argv(_argv_of(cmdline))
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Scan:
+    """The runner's worker-like children and what the scan could not see."""
+
+    workers: list[str]
+    unreadable: int = 0
+    error: str = ""
+    truncated: bool = False
+
+
+def _could_be_sibling(entry: os.DirEntry[str], runner: str, proc_root: Path) -> bool:
+    """Decide whether an unreadable entry could be the runner's own child.
+
+    Returns
+    -------
+    bool
+        ``False`` only when both owners are known and differ: under
+        ``hidepid`` other users' processes are refused, and the runner's
+        children run as its owner. Anything uncertain counts.
+    """
+    try:
+        return entry.stat().st_uid == (proc_root / runner).stat().st_uid
+    except OSError:
+        return True
+
+
+def _judge(entry: os.DirEntry[str], runner: str, proc_root: Path) -> str:
+    """Judge one process-table entry for the scan.
+
+    Returns
+    -------
+    str
+        ``"worker"`` for a worker of the runner, ``"hidden"`` for an entry
+        procfs refused that could be one, and ``""`` for anything else.
+    """
+    if not entry.name.isdigit():
+        return ""
+    verdict = _classify(entry.name, runner, proc_root)
+    if verdict:
+        return "worker"
+    if verdict is None and _could_be_sibling(entry, runner, proc_root):
+        return "hidden"
+    return ""
+
+
+def _scan_entries(
+    entries: cabc.Iterable[os.DirEntry[str]], runner: str, proc_root: Path
+) -> _Scan:
+    """Judge entries up to ``SCAN_LIMIT``, recording whether the bound cut in.
+
+    Returns
+    -------
+    _Scan
+        The workers found, the hidden entries, and whether entries remained.
+    """
+    found = []
+    hidden = 0
+    for count, entry in enumerate(entries):
+        if count >= SCAN_LIMIT:
+            return _Scan(found, hidden, truncated=True)
+        judgement = _judge(entry, runner, proc_root)
+        if judgement == "worker":
+            found.append(entry.name)
+        hidden += judgement == "hidden"
+    return _Scan(found, hidden)
+
+
+def _children(runner: str, proc_root: Path) -> _Scan:
+    """List the runner's direct children that look like Lody workers.
+
+    Returns
+    -------
+    _Scan
+        PIDs from at most ``SCAN_LIMIT`` process entries, how many entries
+        procfs refused to describe, why the scan failed (if it did), and
+        whether the bound cut the scan short.
+    """
+    try:
+        entries = os.scandir(proc_root)
+    except OSError as error:
+        return _Scan([], error=error.strerror or type(error).__name__)
+    with entries:
+        return _scan_entries(entries, runner, proc_root)
+
+
+def resolve_worker(main_pid: str, proc_root: Path = Path("/proc")) -> Worker:
+    """Name the process whose memory represents the Lody daemon.
+
+    Parameters
+    ----------
+    main_pid : str
+        The unit's ``MainPID``.
+    proc_root : Path
+        Directory holding the process tree, injectable for tests.
+
+    Returns
+    -------
+    Worker
+        ``main_pid`` itself for a directly launched ``lody start``; the
+        runner's single ``lody start`` child under ``daemon-runner``; or an
+        unresolved result whose note says whether procfs was unreadable, the
+        worker is missing (for example between drain and respawn) or it is
+        ambiguous.
+    """
+    cmdline = _read_entry(proc_root / main_pid / "cmdline")
+    if cmdline is None:
+        return Worker(
+            None,
+            note=f"procfs unreadable: cannot read the command line of PID {main_pid}",
+        )
+    if RUNNER_ARGUMENT not in _argv_of(cmdline)[1:]:
+        return Worker(main_pid)
+    return _from_scan(main_pid, _children(main_pid, proc_root))
+
+
+def _gaps(scan: _Scan) -> list[str]:
+    """Describe what a scan could not see, in words for a dashboard row.
+
+    Returns
+    -------
+    list[str]
+        One phrase per gap: unreadable entries, or a scan cut by the bound.
+    """
+    gaps = []
+    if scan.unreadable:
+        gaps.append(f"procfs unreadable: {scan.unreadable} process entries")
+    if scan.truncated:
+        gaps.append(f"scan stopped at {SCAN_LIMIT} entries")
+    return gaps
+
+
+def _from_scan(runner: str, scan: _Scan) -> Worker:
+    """Turn a process-table scan into a resolved or explained worker.
+
+    Returns
+    -------
+    Worker
+        The single worker of a complete scan; otherwise an unresolved result
+        whose note names the failure, the gaps, or the lifecycle state.
+    """
+    if scan.error:
+        note = f"procfs unreadable: cannot scan the process table ({scan.error})"
+        return Worker(None, runner=runner, note=note)
+    gaps = _gaps(scan)
+    if len(scan.workers) > 1:
+        detail = f"{len(scan.workers)} worker processes"
+    elif gaps:
+        # An entry that could not be read, or one beyond the bound, may be a
+        # second worker, so even a single visible worker is not trustworthy.
+        note = (
+            f"Lody runner (PID {runner}) worker lookup incomplete "
+            f"({'; '.join(gaps)}), so no worker is named"
+        )
+        return Worker(None, runner=runner, note=note)
+    elif scan.workers:
+        return Worker(scan.workers[0], runner=runner)
+    else:
+        detail = "no worker process"
+    note = f"Lody runner (PID {runner}) has {detail}; it may be restarting"
+    return Worker(None, runner=runner, note=note)
+
+
+def start_time(pid: str, proc_root: Path = Path("/proc")) -> float | None:
+    """Date a process from procfs as epoch seconds.
+
+    Parameters
+    ----------
+    pid : str
+        Process whose start time is wanted.
+    proc_root : Path
+        Directory holding the process tree, injectable for tests.
+
+    Returns
+    -------
+    float | None
+        Boot time plus the process's start ticks, or ``None`` when procfs
+        does not provide either.
+    """
+    _, _, tail = procfs_api.read(proc_root / pid / "stat").rpartition(")")
+    fields = tail.split()
+    boot = re.search(
+        r"^btime (\d+)$", procfs_api.read(proc_root / "stat"), re.MULTILINE
+    )
+    if len(fields) <= STAT_START_TICKS_INDEX or not boot:
+        return None
+    if not fields[STAT_START_TICKS_INDEX].isdigit():
+        return None
+    ticks = os.sysconf("SC_CLK_TCK")
+    return int(boot[1]) + int(fields[STAT_START_TICKS_INDEX]) / ticks
+
+
+def is_replaced(worker: Worker, started: float, proc_root: Path) -> bool:
+    """Report whether the runner's worker is no longer the one first resolved.
+
+    Returns
+    -------
+    bool
+        Whether the worker's PID or start time differs from the first reading.
+    """
+    current = resolve_worker(str(worker.runner), proc_root)
+    return (
+        current.pid != worker.pid or start_time(str(worker.pid), proc_root) != started
+    )

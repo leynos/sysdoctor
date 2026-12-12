@@ -1,17 +1,6 @@
-"""sysdoctor package."""
+"""Read-only Linux health diagnostics for build and agent hosts.
 
-import importlib
-import typing as typ
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
-PACKAGE_NAME = "sysdoctor"
-
-try:  # pragma: no cover - Rust optional
-    rust = importlib.import_module(f"._{PACKAGE_NAME}_rs", package=__name__)
-    hello = typ.cast("cabc.Callable[[], str]", rust.hello)
-except ModuleNotFoundError:  # pragma: no cover - Python fallback
-    from .pure import hello
-
-__all__ = ["hello"]
+The package provides three console commands: ``sysdoctor`` (the dashboard),
+``sysdoctor-buildlimits`` and ``sysdoctor-cargo-cache`` (the companion
+samplers the dashboard runs). Every module uses only the standard library.
+"""
