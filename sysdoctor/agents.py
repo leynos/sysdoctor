@@ -7,10 +7,12 @@ evidence. Wrappers, zombies and retained completed children are not active.
 
 import dataclasses
 import os
+import time
 from pathlib import Path
 
 import sysdoctor.claude as claude_api
 import sysdoctor.transcripts as transcript_api
+import sysdoctor.turns as turn_api
 
 
 def _agent_workers(proc_root: Path) -> dict[str, tuple[Path, str, str]]:
@@ -68,20 +70,6 @@ def _worker_rollouts(process: Path) -> set[Path]:
     return paths
 
 
-def _codex_counts(
-    process: Path, counts: dict[str, int], seen: set[Path], *, has_child: bool
-) -> None:
-    """Count logical threads, excluding the transcript-free app-server supervisor."""
-    paths = _worker_rollouts(process)
-    if not paths and not has_child:
-        counts["top_unknown"] += 1
-    for path in paths - seen:
-        seen.add(path)
-        role = transcript_api.codex_role(path)
-        state, _stamp = transcript_api.native_record(path, "codex")
-        counts[f"{role}_{state}"] += 1
-
-
 @dataclasses.dataclass(slots=True)
 class _Inventory:
     """State shared while counting one snapshot's native agent workers."""
@@ -90,6 +78,22 @@ class _Inventory:
     workers: dict[str, tuple[Path, str, str]]
     seen: set[Path]
     counts: dict[str, dict[str, int]]
+    now: float
+
+
+def _codex_counts(process: Path, inventory: _Inventory, *, has_child: bool) -> None:
+    """Count logical threads, excluding the transcript-free app-server supervisor."""
+    counts = inventory.counts["codex"]
+    paths = _worker_rollouts(process)
+    if not paths and not has_child:
+        counts["top_unknown"] += 1
+    for path in paths - inventory.seen:
+        inventory.seen.add(path)
+        role = transcript_api.codex_role(path)
+        state, _record = transcript_api.observed_turn(
+            path, "codex", role, inventory.now
+        )
+        counts[f"{role}_{state}"] += 1
 
 
 def _count_worker(
@@ -114,15 +118,14 @@ def _count_worker(
     if kind == "claude":
         claude_api.owned_counts(
             process,
-            inventory.home,
+            claude_api.Scan(inventory.home, inventory.now),
             inventory.counts[kind],
             inventory.workers,
         )
         return
     _codex_counts(
         process,
-        inventory.counts[kind],
-        inventory.seen,
+        inventory,
         has_child=_has_child(pid, kind, inventory.workers),
     )
 
@@ -158,15 +161,38 @@ def _has_child(
 def _agent_row(counts: dict[str, int]) -> str:
     """Keep native turn state and missing evidence explicit in the dashboard.
 
+    Top-level agents are live processes, so a finished turn is ``idle``.
+    Sub-agents are retained transcripts, so finished ones are ``finished``
+    and anything that ended over a day ago is reported apart as history.
+
     Returns
     -------
     str
         Human-readable counts of observed agent turn states.
     """
+    quiet = f"quiet >{turn_api.AGENT_QUIET_SECONDS // 60}m"
+    labels = {
+        "top": (
+            ("working", "working"),
+            ("quiet", quiet),
+            ("finished", "idle"),
+            ("ended_early", "ended early"),
+            ("unknown", "unknown"),
+        ),
+        "sub": (
+            ("working", "working"),
+            ("quiet", quiet),
+            ("stale", "stale"),
+            ("finished", "finished <24h"),
+            ("ended_early", "ended early <24h"),
+            ("unknown", "unknown"),
+            ("history", "history >24h"),
+        ),
+    }
     return "; ".join(
-        f"{label}: {counts[role + '_active']} active, {counts[role + '_idle']} idle, "
-        f"{counts[role + '_unknown']} unknown"
-        for role, label in (("top", "top-level"), ("sub", "sub-agents"))
+        f"{title}: "
+        + ", ".join(f"{counts[f'{role}_{key}']:,} {text}" for key, text in labels[role])
+        for role, title in (("top", "top-level"), ("sub", "sub-agents"))
     )
 
 
@@ -185,7 +211,9 @@ def agent_rows() -> list[tuple[str, str]]:
 
 
 def agent_inventory(
-    proc_root: Path = Path("/proc"), home: Path | None = None
+    proc_root: Path = Path("/proc"),
+    home: Path | None = None,
+    now: float | None = None,
 ) -> dict[str, dict[str, int]]:
     """Count current-user native agent turns with live process ownership.
 
@@ -195,13 +223,17 @@ def agent_inventory(
         Process table, injectable for hermetic tests.
     home : Path | None
         Native runtime data home; defaults to the current user's home.
+    now : float | None
+        Wall-clock time for transcript recency; defaults to the current time.
 
     Returns
     -------
     dict[str, dict[str, int]]
-        Claude and Codex top/sub counts by active, idle or unknown state.
-        Active means an unfinished native turn, including tool/API waits.
-        Wrappers, zombies and retained completed child turns are not active.
+        Claude and Codex counts keyed ``<role>_<state>``, where role is
+        ``top`` or ``sub`` and state is one of ``AGENT_STATES``. ``working``
+        needs an unfinished turn and a transcript write within
+        ``AGENT_QUIET_SECONDS``; nothing here proves a process is executing.
+        Wrappers, zombies and retained child transcripts are never working.
     """
     inventory = _Inventory(
         home or Path.home(),
@@ -211,10 +243,11 @@ def agent_inventory(
             kind: {
                 f"{role}_{state}": 0
                 for role in ("top", "sub")
-                for state in ("active", "idle", "unknown")
+                for state in turn_api.AGENT_STATES
             }
             for kind in ("claude", "codex")
         },
+        time.time() if now is None else now,
     )
     for pid, (process, kind, _parent) in inventory.workers.items():
         _count_worker(pid, process, kind, inventory)

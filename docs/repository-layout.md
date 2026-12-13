@@ -26,7 +26,8 @@ and `sysdoctor-cargo-cache` commands.
 
 - `rows.py` builds the dashboard rows from one bounded snapshot.
 - `agents.py`, `claude.py`, and `transcripts.py` count native agent turns from
-  lifecycle evidence.
+  lifecycle evidence, and `turns.py` turns that evidence and write recency into
+  the pure working, quiet, stale, finished, ended early, and history states.
 - `mold.py` samples mold linker activity.
 - `activity.py` reads log, indexing, and cleanup activity.
 - `lody.py`, `lody_worker.py`, `lody_logs.py`, and `lody_archive.py` measure the

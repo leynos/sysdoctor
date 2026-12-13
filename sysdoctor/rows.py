@@ -23,11 +23,26 @@ import sysdoctor.units as unit_api
 
 if typ.TYPE_CHECKING:
     import argparse
+    import collections.abc as cabc
 
 CPU_SAMPLE_FIELDS = 5
 TMP_MOUNT = str(Path("/") / "tmp")
 DISK_MOUNTS = ("/", TMP_MOUNT)
 PRESSURE_MATCH = re.compile(r"^some avg10=([\d.]+)", re.MULTILINE)
+
+
+class DiskUsage(typ.Protocol):
+    """The used and free byte counts a filesystem probe reports."""
+
+    @property
+    def used(self) -> int:
+        """Bytes in use."""
+        ...
+
+    @property
+    def free(self) -> int:
+        """Bytes available to ordinary users."""
+        ...
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -147,7 +162,7 @@ def cpu_row(before: dict, after: dict) -> tuple[str, str]:
 
 
 def lody_rows(inputs: DashboardInputs) -> list[tuple[str, str]]:
-    """Render the Lody service and its memory assessment.
+    """Render every Lody row together, in the order an operator reads them.
 
     Parameters
     ----------
@@ -157,12 +172,15 @@ def lody_rows(inputs: DashboardInputs) -> list[tuple[str, str]]:
     Returns
     -------
     list[tuple[str, str]]
-        The Lody service and memory rows.
+        The Lody service, memory, log-signal and instance rows.
     """
     unit = inputs.units.get(command_api.UNITS[0], {})
+    started = unit.get("ExecMainStartTimestamp") or "unknown"
     return [
         ("Lody", unit_api.service_row(unit)),
         ("Lody memory", lody_api.lody_memory(unit, inputs.args.timeout)),
+        ("Lody log signals", activity_api.log_activity(inputs.args.log_window)),
+        ("Lody instance", instance_text(started)),
     ]
 
 
@@ -220,49 +238,71 @@ def compiler_rows(inputs: DashboardInputs) -> list[tuple[str, str]]:
     ]
 
 
-def disk_rows() -> list[tuple[str, str]]:
-    """Render free space for each monitored mount.
+def disk_rows(
+    mounts: tuple[str, ...] = DISK_MOUNTS,
+    stat: cabc.Callable[[str], os.stat_result] = os.stat,
+    usage: cabc.Callable[[str], DiskUsage] = shutil.disk_usage,
+) -> list[tuple[str, str]]:
+    """Render free space once per filesystem, in the order the mounts are given.
 
-    Returns
-    -------
-    list[tuple[str, str]]
-        One row per mount, reporting free space and used share.
-    """
-    rows = []
-    for mount in DISK_MOUNTS:
-        try:
-            usage = shutil.disk_usage(mount)
-        except OSError:
-            rows.append((f"Disk {mount}", "Unavailable: filesystem probe failed"))
-            continue
-        percent = usage.used / (usage.used + usage.free) * 100
-        rows.append((
-            f"Disk {mount}",
-            f"{unit_api.gib(usage.free)} free; {percent:.0f}% used",
-        ))
-    return rows
-
-
-def log_rows(inputs: DashboardInputs) -> list[tuple[str, str]]:
-    """Render Lody log signals, instance age and pressure metrics.
+    A mount on the same device as an earlier one repeats its figures, so it is
+    left out. When a device cannot be identified the mount is still reported,
+    so a failed probe never hides a filesystem.
 
     Parameters
     ----------
-    inputs : DashboardInputs
-        Probes and options for this render.
+    mounts : tuple[str, ...]
+        Paths to report, in display order.
+    stat : Callable[[str], os.stat_result]
+        Device probe, injectable for hermetic tests.
+    usage : Callable[[str], DiskUsage]
+        Free-space probe, injectable for hermetic tests.
 
     Returns
     -------
     list[tuple[str, str]]
-        The log-signal, instance and pressure rows.
+        One row per distinct filesystem, reporting free space and used share.
     """
-    unit = inputs.units.get(command_api.UNITS[0], {})
-    started = unit.get("ExecMainStartTimestamp") or "unknown"
-    return [
-        ("Lody log signals", activity_api.log_activity(inputs.args.log_window)),
-        ("Lody instance", instance_text(started)),
-        ("Pressure metrics", pressure_text()),
-    ]
+    rows = []
+    devices = set()
+    for mount in mounts:
+        try:
+            device = stat(mount).st_dev
+        except OSError:
+            device = None
+        if device is not None and device in devices:
+            continue
+        devices.add(device)
+        rows.append(_disk_row(mount, usage))
+    return rows
+
+
+def _disk_row(mount: str, usage: cabc.Callable[[str], DiskUsage]) -> tuple[str, str]:
+    """Render one mount's free space, or an explicit unavailable row.
+
+    Returns
+    -------
+    tuple[str, str]
+        The row's label and assessment.
+    """
+    try:
+        figures = usage(mount)
+    except OSError:
+        return (f"Disk {mount}", "Unavailable: filesystem probe failed")
+    # Match df: reserved blocks are not available to ordinary users.
+    percent = figures.used / (figures.used + figures.free) * 100
+    return (f"Disk {mount}", f"{unit_api.gib(figures.free)} free; {percent:.0f}% used")
+
+
+def pressure_rows() -> list[tuple[str, str]]:
+    """Render the host's pressure-stall metrics.
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        The pressure row.
+    """
+    return [("Pressure metrics", pressure_text())]
 
 
 def compiler_memory(counters: dict[str, int]) -> str:

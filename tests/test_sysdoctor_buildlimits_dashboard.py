@@ -77,6 +77,9 @@ def test_json_includes_the_same_buildlimits_snapshot_as_the_assessments(
     )
     assert dashboard_api.main() == 0, "A blocked snapshot is valid diagnostic output"
     output = json.loads(capsys.readouterr().out)
+    assert set(output) == {"timestamp", "assessments", "cargo_cache", "buildlimits"}, (
+        "the agent-state rows add no structured keys to the JSON"
+    )
     assert output["buildlimits"] == snapshot, "Preserve structured telemetry types"
     assert output["assessments"] == snapshot["assessments"], (
         "Human assessments must derive from the same collected snapshot"
