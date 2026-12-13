@@ -86,7 +86,7 @@ as zero or an empty queue. Table 2 groups the rows.
 
 | Area             | Rows                                                                                                         |
 | ---------------- | ------------------------------------------------------------------------------------------------------------ |
-| Host resources   | Host memory, Swap, CPU, Disk `/`, Disk `/tmp`, Pressure metrics.                                             |
+| Host resources   | Host memory, Swap, CPU, Disk `/`, Disk `/tmp` (only when separate), Pressure metrics.                        |
 | Lody daemon      | Lody, Lody memory, Lody log signals, Lody instance.                                                          |
 | CodeGraph engine | CodeGraph, CodeGraph activity.                                                                               |
 | Agents           | Claude agents, Codex agents.                                                                                 |
@@ -95,6 +95,12 @@ as zero or an empty queue. Table 2 groups the rows.
 | Cleanup          | Rust cleanup, Cleanup activity.                                                                              |
 
 _Table 2: Dashboard rows by area._
+
+The four Lody daemon rows appear together, straight after the host memory,
+swap, and CPU rows. Free space is shown once per filesystem: `Disk /tmp`
+appears only when `/tmp` is a separate filesystem from `/`, because on a shared
+filesystem it would repeat the same figures. If a device cannot be identified,
+the path is still reported. Pressure metrics close the table.
 
 ### Services
 
@@ -113,15 +119,34 @@ live status.
 ### Agents
 
 The Claude and Codex rows count top-level and sub-agent turns across the
-current user's live native runtimes.
+current user's live native runtimes, from transcript metadata and write times
+only. Nothing in these rows proves that a process is executing, so each state
+names its evidence:
 
-- Active includes tool and API waits. Retained completed turns count as idle.
-- Missing or ambiguous evidence is unknown.
+- **working:** the turn is unfinished and its transcript was written in the
+  last 10 minutes.
+- **quiet >10m:** the turn is unfinished but its transcript has not been
+  written for 10 minutes. A long tool call, an interrupted turn, and a dead
+  turn all look like this.
+- **stale** (sub-agents only): the turn is unfinished, but the parent finished
+  after the child's last record, or the child has been quiet for a day.
+- **idle** (top-level) or **finished <24h** (sub-agents): the last reply ended
+  normally.
+- **ended early:** the last reply was an API error or hit `max_tokens`, or a
+  Codex turn was aborted. These are not counted as idle or finished.
+- **history >24h** (sub-agents only): a child that finished or ended early more
+  than a day ago. Claude counts every child transcript of a live session, and a
+  long-running session retains hundreds of them, so history is shown apart from
+  current activity.
+- **unknown:** no readable lifecycle evidence.
+
+`sysdoctor --json` carries no structured agent counts; the row text appears
+only in `assessments`.
+
 - Codex children are counted from live workers' open native rollouts, because
   several agents can share one process.
 - Claude uses the latest project transcript only when exactly one live Claude
-  process owns that working directory. Child evidence older than a completed
-  parent is unknown.
+  process owns that working directory.
 - Other processes' arguments and conversation text are never printed.
 - Lifecycle lookup reads at most 32 MiB backwards from the end of each file, so
   an unavailable lifecycle marker stays unknown.

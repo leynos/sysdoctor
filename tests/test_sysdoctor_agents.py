@@ -1,13 +1,20 @@
 """Exercise agent counts through synthetic procfs and native transcript records."""
 
 import json
+import os
 import re
 import typing as typ
 
+import pytest
+
 import sysdoctor.agents as agents_api
+import sysdoctor.turns as turns_api
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
+
+NOW = 2_000_000_000.0
+HOUR = 3600.0
 
 
 def _process(proc: Path, pid: int, name: str, parent: int = 1) -> Path:
@@ -19,10 +26,46 @@ def _process(proc: Path, pid: int, name: str, parent: int = 1) -> Path:
     return path
 
 
-def _rollout(path: Path, records: list[dict[str, object]]) -> None:
-    """Write complete synthetic JSONL records without any real conversation."""
+def _rollout(path: Path, records: list[dict[str, object]], quiet: float = 0.0) -> None:
+    """Write complete synthetic JSONL records, last modified ``quiet`` ago."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    os.utime(path, (NOW - quiet, NOW - quiet))
+
+
+def _claude_root(tmp_path: Path, pid: int = 50) -> Path:
+    """Give one live Claude process a project directory and return its root path."""
+    process = _process(tmp_path / "proc", pid, "claude")
+    cwd = tmp_path / f"project-{pid}"
+    cwd.mkdir()
+    (process / "cwd").symlink_to(cwd)
+    slug = re.sub(r"[^a-zA-Z0-9_-]", "-", str(cwd))
+    return tmp_path / ".claude/projects" / slug / "root.jsonl"
+
+
+def _reply(stop_reason: str | None, stamp: str = "", **extra: object) -> dict:
+    """Build an assistant lifecycle record carrying only metadata."""
+    return {
+        "type": "assistant",
+        "timestamp": stamp,
+        "message": {"stop_reason": stop_reason},
+        **extra,
+    }
+
+
+def _inventory(tmp_path: Path) -> dict[str, dict[str, int]]:
+    """Run the inventory against the synthetic process table and home."""
+    return agents_api.agent_inventory(tmp_path / "proc", tmp_path, NOW)
+
+
+def _nonzero(counts: dict[str, int], role: str) -> dict[str, int]:
+    """Keep only the populated states for one role, for exact comparisons."""
+    prefix = f"{role}_"
+    return {
+        key.removeprefix(prefix): value
+        for key, value in counts.items()
+        if key.startswith(prefix) and value
+    }
 
 
 def test_codex_agents_share_workers_without_counting_completed_children(
@@ -39,6 +82,7 @@ def test_codex_agents_share_workers_without_counting_completed_children(
         ("cli", "task_started"),
         ({"subagent": {"thread_spawn": {}}}, "task_started"),
         ({"subagent": {"thread_spawn": {}}}, "task_complete"),
+        ({"subagent": {"thread_spawn": {}}}, "turn_aborted"),
     ]):
         path = tmp_path / "sessions" / f"rollout-{index}.jsonl"
         _rollout(
@@ -51,107 +95,122 @@ def test_codex_agents_share_workers_without_counting_completed_children(
         (owner / "fd" / str(index)).symlink_to(path)
     # The same rollout seen through two descriptors must count only once.
     (owner / "fd" / "9").symlink_to(tmp_path / "sessions/rollout-1.jsonl")
-    result = agents_api.agent_inventory(proc, tmp_path)
-    assert result["codex"]["top_active"] == 1, "wrappers and zombies are not root turns"
-    assert result["codex"]["top_unknown"] == 0, "a supervisor is not an extra agent"
-    assert result["codex"]["sub_active"] == 1, "duplicate descriptors count once"
-    assert result["codex"]["sub_idle"] == 1, "completed children remain idle"
+    codex = _inventory(tmp_path)["codex"]
+    assert _nonzero(codex, "top") == {"working": 1}, (
+        "wrappers, zombies and the supervisor are not extra root turns"
+    )
+    assert _nonzero(codex, "sub") == {"working": 1, "finished": 1, "ended_early": 1}, (
+        "duplicate descriptors count once and an aborted turn is not a finish"
+    )
 
 
-def test_claude_completed_parent_does_not_make_unfinished_children_running(
+def test_claude_completed_parent_makes_unfinished_older_children_stale(
     tmp_path: Path,
 ) -> None:
-    """Expose stale child evidence as unknown after the parent has completed."""
-    proc = tmp_path / "proc"
-    process = _process(proc, 50, "claude")
-    cwd = tmp_path / "project"
-    cwd.mkdir()
-    (process / "cwd").symlink_to(cwd)
-    project = tmp_path / ".claude/projects" / re.sub(r"[^a-zA-Z0-9_-]", "-", str(cwd))
-    root = project / "root.jsonl"
-    _rollout(
-        root,
-        [
-            {
-                "type": "assistant",
-                "timestamp": "2026-01-01T02:00:00Z",
-                "message": {"stop_reason": "end_turn"},
-            }
-        ],
-    )
+    """An unfinished child older than its finished parent is not running work."""
+    root = _claude_root(tmp_path)
+    _rollout(root, [_reply("end_turn", "2026-01-01T02:00:00Z")], quiet=HOUR)
     _rollout(
         root.with_suffix("") / "subagents/agent-child.jsonl",
-        [
-            {
-                "type": "assistant",
-                "timestamp": "2026-01-01T01:00:00Z",
-                "message": {"stop_reason": "tool_use"},
-            }
-        ],
+        [_reply("tool_use", "2026-01-01T01:00:00Z")],
+        quiet=2 * HOUR,
     )
-    result = agents_api.agent_inventory(proc, tmp_path)
-    assert result["claude"]["top_idle"] == 1, "retained Claude process is idle"
-    assert result["claude"]["sub_unknown"] == 1, (
-        "stale child state is not proof of running work"
-    )
-    assert result["claude"]["sub_active"] == 0, (
-        "completed parent must not inflate active count"
+    claude = _inventory(tmp_path)["claude"]
+    assert _nonzero(claude, "top") == {"finished": 1}, "the process is idle"
+    assert _nonzero(claude, "sub") == {"stale": 1}, (
+        "a completed parent must not leave its abandoned child looking active"
     )
 
 
 def test_missing_native_records_are_unknown_instead_of_zero(tmp_path: Path) -> None:
     """Keep a live worker visible when runtime state cannot be read."""
-    proc = tmp_path / "proc"
-    _process(proc, 60, "codex")
-    result = agents_api.agent_inventory(proc, tmp_path)
-    assert result["codex"]["top_unknown"] == 1, "missing native state must stay unknown"
+    _process(tmp_path / "proc", 60, "codex")
+    assert _inventory(tmp_path)["codex"]["top_unknown"] == 1, (
+        "missing native state must stay unknown"
+    )
 
 
-def test_claude_counts_active_children_and_retains_missing_state(
-    tmp_path: Path,
-) -> None:
-    """Distinguish working, completed and not-yet-readable native child turns."""
-    proc = tmp_path / "proc"
-    process = _process(proc, 70, "claude")
-    cwd = tmp_path / "project"
-    cwd.mkdir()
-    (process / "cwd").symlink_to(cwd)
-    project = tmp_path / ".claude/projects" / re.sub(r"[^a-zA-Z0-9_-]", "-", str(cwd))
-    root = project / "root.jsonl"
-    _rollout(root, [{"type": "assistant", "message": {"stop_reason": "tool_use"}}])
-    children: dict[str, list[dict[str, object]]] = {
-        "working": [{"type": "user", "message": {"content": []}}],
-        "done": [{"type": "assistant", "message": {"stop_reason": "end_turn"}}],
-        "missing": [],
+def test_claude_children_split_by_recency_and_retention(tmp_path: Path) -> None:
+    """Separate live child work from quiet, stale and retained transcripts."""
+    root = _claude_root(tmp_path, 70)
+    _rollout(root, [_reply("tool_use")])
+    waiting = {"type": "user", "message": {"content": []}}
+    children: dict[str, tuple[list[dict[str, object]], float]] = {
+        "working": ([waiting], 60.0),
+        "quiet": ([waiting], 2 * HOUR),
+        "stale": ([waiting], 25 * HOUR),
+        "finished": ([_reply("end_turn")], HOUR),
+        "history": ([_reply("end_turn")], 25 * HOUR),
+        "unknown": ([], 60.0),
     }
-    for name, records in children.items():
-        _rollout(root.with_suffix("") / f"subagents/agent-{name}.jsonl", records)
-    result = agents_api.agent_inventory(proc, tmp_path)
-    assert result["claude"]["top_active"] == 1, "the parent has unfinished work"
-    assert result["claude"]["sub_active"] == 1, "only the unfinished child is active"
-    assert result["claude"]["sub_idle"] == 1, "completed child must stay idle"
-    assert result["claude"]["sub_unknown"] == 1, "missing child state stays unknown"
+    for state, (records, quiet) in children.items():
+        _rollout(
+            root.with_suffix("") / f"subagents/agent-{state}.jsonl", records, quiet
+        )
+    claude = _inventory(tmp_path)["claude"]
+    assert _nonzero(claude, "top") == {"working": 1}, "the parent is still writing"
+    assert _nonzero(claude, "sub") == dict.fromkeys(children, 1), (
+        "each child lands in exactly the state its fixture names"
+    )
+
+
+@pytest.mark.parametrize(
+    ("record", "quiet", "state"),
+    [
+        (_reply("end_turn"), 0.0, "finished"),
+        (_reply("stop_sequence"), 0.0, "finished"),
+        (_reply("stop_sequence", isApiErrorMessage=True), 0.0, "ended_early"),
+        (_reply("max_tokens"), 0.0, "ended_early"),
+        (_reply("tool_use"), 60.0, "working"),
+        (_reply("tool_use"), 11 * 60.0, "quiet"),
+        (_reply(None), 30 * HOUR, "quiet"),
+    ],
+    ids=[
+        "end-turn",
+        "stop-sequence",
+        "api-error",
+        "max-tokens",
+        "recent-tool-use",
+        "quiet-tool-use",
+        "top-level-never-stale",
+    ],
+)
+def test_claude_top_level_state_follows_metadata_and_recency(
+    tmp_path: Path, record: dict[str, object], quiet: float, state: str
+) -> None:
+    """Classify a live process's turn from stop metadata and write recency."""
+    _rollout(_claude_root(tmp_path), [record], quiet)
+    assert _nonzero(_inventory(tmp_path)["claude"], "top") == {state: 1}, (
+        "a failed or truncated reply is not idle, and silence is not work"
+    )
+
+
+def test_agent_row_labels_live_and_historical_states_separately() -> None:
+    """Render process states and retained child history under distinct labels."""
+    counts: dict[str, int] = {
+        f"{role}_{state}": 0
+        for role in ("top", "sub")
+        for state in turns_api.AGENT_STATES
+    }
+    counts |= {"top_working": 2, "top_finished": 1, "sub_history": 1106}
+    assert agents_api._agent_row(counts) == (
+        "top-level: 2 working, 0 quiet >10m, 1 idle, 0 ended early, 0 unknown; "
+        "sub-agents: 0 working, 0 quiet >10m, 0 stale, 0 finished <24h, "
+        "0 ended early <24h, 0 unknown, 1,106 history >24h"
+    ), "finished top-level turns read as idle; old child turns read as history"
 
 
 def test_unreadable_stop_reason_falls_back_to_an_older_record(tmp_path: Path) -> None:
     """A malformed assistant record cannot abort or decide the state."""
-    proc = tmp_path / "proc"
-    process = _process(proc, 80, "claude")
-    cwd = tmp_path / "project"
-    cwd.mkdir()
-    (process / "cwd").symlink_to(cwd)
-    project = tmp_path / ".claude/projects" / re.sub(r"[^a-zA-Z0-9_-]", "-", str(cwd))
     _rollout(
-        project / "root.jsonl",
+        _claude_root(tmp_path, 80),
         [
-            {"type": "assistant", "message": {"stop_reason": []}},
             {"type": "assistant", "message": {"stop_reason": "end_turn"}},
+            {"type": "assistant", "message": {"stop_reason": []}},
         ],
     )
 
-    result = agents_api.agent_inventory(proc, tmp_path)
-
-    assert result["claude"]["top_idle"] == 1, (
+    assert _nonzero(_inventory(tmp_path)["claude"], "top") == {"finished": 1}, (
         "the older readable record must still supply lifecycle evidence"
     )
 
@@ -173,6 +232,63 @@ def test_undecodable_process_name_cannot_abort_the_inventory(tmp_path: Path) -> 
     )
     (healthy / "fd" / "3").symlink_to(rollout)
 
-    result = agents_api.agent_inventory(proc, tmp_path)
+    assert _nonzero(_inventory(tmp_path)["codex"], "top") == {"working": 1}, (
+        "the readable worker is still counted"
+    )
 
-    assert result["codex"]["top_active"] == 1, "the readable worker is still counted"
+
+def test_the_latest_lifecycle_record_decides_the_state(tmp_path: Path) -> None:
+    """An older finished reply must not mask a turn that has since restarted."""
+    _rollout(
+        _claude_root(tmp_path),
+        [_reply("end_turn", "2026-01-01T00:00:00Z"), _reply("tool_use")],
+        quiet=60.0,
+    )
+    assert _nonzero(_inventory(tmp_path)["claude"], "top") == {"working": 1}, (
+        "a restarted turn is current, not the older finished reply"
+    )
+
+
+def test_a_codex_session_header_is_not_lifecycle_evidence(tmp_path: Path) -> None:
+    """Metadata after the last event must not hide it."""
+    process = _process(tmp_path / "proc", 20, "codex")
+    path = tmp_path / "sessions/rollout-0.jsonl"
+    _rollout(
+        path,
+        [
+            {"type": "event_msg", "payload": {"type": "task_complete"}},
+            {"type": "session_meta", "payload": {"source": "cli"}},
+        ],
+        quiet=60.0,
+    )
+    (process / "fd/3").symlink_to(path)
+    assert _nonzero(_inventory(tmp_path)["codex"], "top") == {"finished": 1}, (
+        "session metadata must not hide the last event"
+    )
+
+
+def test_a_child_newer_than_its_finished_parent_is_still_working(
+    tmp_path: Path,
+) -> None:
+    """Only a child the parent outlived is abandoned; a newer one is current."""
+    root = _claude_root(tmp_path)
+    _rollout(root, [_reply("end_turn", "2026-01-01T01:00:00Z")], quiet=HOUR)
+    _rollout(
+        root.with_suffix("") / "subagents/agent-newer.jsonl",
+        [_reply("tool_use", "2026-01-01T02:00:00Z")],
+        quiet=60.0,
+    )
+    assert _nonzero(_inventory(tmp_path)["claude"], "sub") == {"working": 1}, (
+        "a child newer than its parent is current work"
+    )
+
+
+def test_the_inventory_leaves_transcripts_unmodified(tmp_path: Path) -> None:
+    """Counting is a query: it must not rewrite or touch any transcript."""
+    root = _claude_root(tmp_path)
+    _rollout(root, [_reply("tool_use")], quiet=60.0)
+    before = root.read_bytes(), root.stat().st_mtime_ns
+    _inventory(tmp_path)
+    assert (root.read_bytes(), root.stat().st_mtime_ns) == before, (
+        "counting must not touch a transcript"
+    )

@@ -13,12 +13,14 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
+import sysdoctor.turns as turn_api
+
 CODEX_STATE_MARKERS = (b'"task_started"', b'"task_complete"', b'"turn_aborted"')
-CLAUDE_IDLE_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "max_tokens"})
+CLAUDE_FINISHED_STOP_REASONS = frozenset({"end_turn", "stop_sequence"})
 CODEX_EVENT_STATES = {
-    "task_started": "active",
-    "task_complete": "idle",
-    "turn_aborted": "idle",
+    "task_started": "unfinished",
+    "task_complete": "finished",
+    "turn_aborted": "ended_early",
 }
 
 
@@ -48,27 +50,57 @@ def _native_lines(path: Path) -> cabc.Iterator[bytes]:
         pass
 
 
-def _native_state(record: dict, kind: str) -> str | None:
-    """Classify a lifecycle record without interpreting conversation text.
+def _codex_state(record: dict) -> str | None:
+    """Classify a Codex event record by its event type.
 
     Returns
     -------
     str | None
-        Active/idle evidence, or no lifecycle information in this record.
+        Lifecycle evidence, or no lifecycle information in this record.
     """
-    if kind == "codex":
-        payload = record.get("payload")
-        if record.get("type") != "event_msg" or not isinstance(payload, dict):
-            return None
-        event = payload.get("type")
-        return CODEX_EVENT_STATES.get(event) if isinstance(event, str) else None
+    payload = record.get("payload")
+    if record.get("type") != "event_msg" or not isinstance(payload, dict):
+        return None
+    event = payload.get("type")
+    return CODEX_EVENT_STATES.get(event) if isinstance(event, str) else None
+
+
+def _claude_state(record: dict) -> str | None:
+    """Classify a Claude reply or user record by its stop metadata.
+
+    Returns
+    -------
+    str | None
+        Lifecycle evidence, or no lifecycle information in this record.
+    """
     message = record.get("message")
     if record.get("type") not in {"assistant", "user"} or not isinstance(message, dict):
         return None
     stop_reason = message.get("stop_reason")
     if stop_reason is not None and not isinstance(stop_reason, str):
         return None
-    return "idle" if stop_reason in CLAUDE_IDLE_STOP_REASONS else "active"
+    if record.get("type") == "assistant" and record.get("isApiErrorMessage") is True:
+        return "ended_early"
+    if stop_reason in CLAUDE_FINISHED_STOP_REASONS:
+        return "finished"
+    return "ended_early" if stop_reason == "max_tokens" else "unfinished"
+
+
+def _native_state(record: dict, kind: str) -> str | None:
+    """Classify a lifecycle record without interpreting conversation text.
+
+    Only metadata is read: Claude's ``stop_reason`` and ``isApiErrorMessage``
+    fields, and Codex event types. An API error is recorded as a synthetic
+    ``stop_sequence`` reply, and ``max_tokens`` means the reply was cut off,
+    so neither is a normal finish.
+
+    Returns
+    -------
+    str | None
+        ``unfinished``, ``finished`` or ``ended_early`` evidence, or no
+        lifecycle information in this record.
+    """
+    return _codex_state(record) if kind == "codex" else _claude_state(record)
 
 
 def native_record(path: Path, kind: str) -> tuple[str, str]:
@@ -77,7 +109,7 @@ def native_record(path: Path, kind: str) -> tuple[str, str]:
     Returns
     -------
     tuple[str, str]
-        Lifecycle state and timestamp; unavailable evidence remains unknown.
+        Lifecycle evidence and timestamp; unavailable evidence remains unknown.
     """
     for line in _native_lines(path):
         if not _may_carry_state(line, kind):
@@ -89,6 +121,34 @@ def native_record(path: Path, kind: str) -> tuple[str, str]:
         if evidence is not None:
             return evidence
     return "unknown", ""
+
+
+def quiet_for(path: Path, now: float) -> float | None:
+    """Measure how long a transcript has gone without a write.
+
+    Returns
+    -------
+    float | None
+        Seconds since the last modification, or no evidence.
+    """
+    try:
+        return max(0.0, now - path.stat().st_mtime)
+    except OSError:
+        return None
+
+
+def observed_turn(
+    path: Path, kind: str, role: str, now: float
+) -> tuple[str, tuple[str, str]]:
+    """Read one transcript and classify its turn at ``now``.
+
+    Returns
+    -------
+    tuple[str, tuple[str, str]]
+        The inventory state, and the raw lifecycle evidence and timestamp.
+    """
+    record = native_record(path, kind)
+    return turn_api.turn_state(record[0], quiet_for(path, now), role), record
 
 
 def _may_carry_state(line: bytes, kind: str) -> bool:
