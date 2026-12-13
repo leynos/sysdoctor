@@ -80,7 +80,7 @@ def dashboard(
         *rows_api.codegraph_rows(inputs),
         *rows_api.compiler_rows(inputs),
         *rows_api.disk_rows(),
-        *rows_api.log_rows(inputs),
+        *rows_api.pressure_rows(),
     ]
 
 

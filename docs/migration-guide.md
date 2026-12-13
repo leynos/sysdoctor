@@ -46,3 +46,45 @@ The generated package exported `hello()` and `PACKAGE_NAME`, with an optional
 native extension import. All three are removed. The package now installs the
 three commands described in the [users' guide](users-guide.md) and exports no
 Python API: the modules are an implementation detail of the commands.
+
+## Agent states and dashboard layout
+
+The Claude and Codex agent rows used to report each turn as `active`, `idle`, or
+`unknown`. Those labels folded live work, unfinished transcripts, and retained
+history together, so a long-running Claude session reported every sub-agent it
+had ever started. The rows now name the evidence each count rests on. No
+operator action is required. `sysdoctor --json` keeps its keys, but the agent
+row text inside `assessments` changes.
+
+| Old label | New label                                                        | Meaning                                                                |
+| --------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `active`  | `working`                                                        | Unfinished turn, transcript written in the last 10 minutes             |
+| `active`  | `quiet >10m`                                                     | Unfinished turn with no recent write: a long tool call, or a dead turn |
+| `active`  | `stale` (sub-agents)                                             | Unfinished, but the parent finished later, or the child is a day quiet |
+| `idle`    | `idle` (top-level), `finished <24h` (sub-agents)                 | The last reply ended normally                                          |
+| `idle`    | `ended early`, `ended early <24h` (sub-agents)                   | API error, `max_tokens`, or an aborted Codex turn                      |
+| `idle`    | `history >24h` (sub-agents)                                      | Finished or ended more than a day ago                                  |
+| `unknown` | `unknown`, or `stale` for a child older than its finished parent | No readable lifecycle evidence, or an abandoned child                  |
+
+_Table 2: How the old agent labels map onto the new states._
+
+An API error or `max_tokens` reply used to count as idle. It now counts as
+`ended early`, so a rise in that figure points at failing sessions rather than
+quiet ones. Example of the new row:
+
+```text
+Claude agents  top-level: 57 working, 4 quiet >10m, 5 idle, 1 ended early, 24 unknown; sub-agents: 14 working,
+               13 quiet >10m, 146 stale, 53 finished <24h, 5 ended early <24h, 0 unknown, 723 history >24h
+```
+
+The layout also changes in two places:
+
+- The four Lody rows now appear together, straight after the host rows. The log
+  signal and instance rows used to sit at the bottom, below every build, cache,
+  and disk row.
+- The `Disk /tmp` row appears only when `/tmp` is a separate filesystem from
+  `/`. If a device cannot be identified, the path is still reported.
+
+Update any script, status bar, or alert that matches the old figures in the
+agent rows' text, that watched `Disk /tmp` (its absence means the same
+filesystem as `/`), or that depends on row order.
