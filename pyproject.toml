@@ -16,7 +16,7 @@ sysdoctor-cargo-cache = "sysdoctor.cargo_cache:main"
 dev = [
     "hypothesis>=6.0,<7",
     "pytest",
-    "syrupy>=6.0,<7",
+    "syrupy>=6.0,<8",
     "interrogate",
     "pip-audit",
     "ruff==0.17.8",
