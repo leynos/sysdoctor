@@ -98,7 +98,7 @@ a specific failure, and changes should be reconciled with the aggregate gate
 before being considered complete.
 
 `make lint` checks tracked and untracked Python sources discovered by Git,
-including sources under hidden action directories. It runs Ruff 0.16.8,
+including sources under hidden action directories. It runs Ruff 0.17.8,
 Interrogate for 100% docstring coverage, Pylint, the DF12 Python lint plugin,
 Ambrleaks on `tests/`, the strict Skylos gate and Vulture on test helpers, the
 shared Nose duplication gate, and workflow/action validation. Pylint's base
@@ -124,7 +124,7 @@ repositories when ty 0.0.56 landed. Bump the pin deliberately — update the
 version and fix any new diagnostics in the same pull request.
 
 Ruff and `ty` run from isolated tools on Python 3.14; their versions are pinned
-to Ruff 0.16.8 and `ty` 0.0.56. `make check-fmt` and `make fmt` also check or
+to Ruff 0.17.8 and `ty` 0.0.56. `make check-fmt` and `make fmt` also check or
 apply Markdown table formatting with mdtablefix 0.6.1.
 
 `make lint-actions` validates YAML under `.github/` with yamllint 1.38.0,
