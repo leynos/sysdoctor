@@ -71,7 +71,7 @@ jobs:
         run: make build
 
       - name: Install mdtablefix
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@1123a35f1cc7810f65bfffa5ea4c8b981d6c0090
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@ca8def4af2fa7e1bd6ed7d089a68c13c22f8dc56
         with:
           version: '0.6.1'
 
