@@ -1,9 +1,9 @@
 name: Coverage (main)
 
-# CodeScene accepts `cs-coverage upload` only for analysed branches, so
-# main-branch coverage is uploaded here on push; pull requests generate
-# coverage (and, in a future fast-follow, run the changed-line
-# `cs-coverage check` gate) in ci.yml instead. This workflow also
+# This workflow is the repository's only CodeScene caller. CodeScene accepts
+# `cs-coverage upload` only for analysed branches, so main-branch coverage is
+# uploaded here; pull requests generate coverage in ci.yml for their own
+# ratchet and never receive the token or contact CodeScene. This workflow also
 # advances the coverage ratchet baseline: caches saved on main are
 # readable by every pull-request run, so the baseline written here is the
 # one PR ratchet checks compare against.
@@ -18,14 +18,18 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Publishers queue rather than race or cancel. Runs in the group never
+# overlap, and a newer trigger replaces an older pending run; nothing here
+# promises that runs start in commit order.
+concurrency:
+  group: coverage-main-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   coverage-upload:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    env:
-      CS_ACCESS_TOKEN: ${{ secrets.CS_ACCESS_TOKEN || '' }}
-      CODESCENE_CLI_SHA256: ${{ vars.CODESCENE_CLI_SHA256 || '' }}
 
     steps:
       - name: Check out repository
@@ -52,11 +56,26 @@ jobs:
           with-ratchet: 'true'
 
 
+      # Publishes whether the token exists, and nothing else. The token is in
+      # no `env` on this workflow: the upload is a composite action whose
+      # nested steps inherit the calling step's `env`. GitHub evaluates the
+      # expression before it sends the command to the runner, so this shell
+      # receives only `true` or `false`; the upload alone receives the token,
+      # as its input.
+      - name: Check CodeScene token availability
+        id: codescene_token
+        run: echo "available=${{ secrets.CS_ACCESS_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
+
+      # The ref guard is not redundant with the push branch filter: a
+      # dispatch runs from whichever branch started it, and the upload action
+      # does not check the ref itself. No checksum input is passed: the
+      # uploader pins cs-coverage through its own manifest and rejects a
+      # non-empty `installer-checksum`.
       - name: Upload coverage data to CodeScene
-        if: env.CS_ACCESS_TOKEN != ''
-        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@18bed1ca49a6de3d8882bd72635a32ae3f023d57
+        if: steps.codescene_token.outputs.available == 'true' && github.ref == 'refs/heads/main'
+        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@1123a35f1cc7810f65bfffa5ea4c8b981d6c0090
         with:
           format: cobertura
           path: coverage.xml
-          access-token: ${{ env.CS_ACCESS_TOKEN }}
-          installer-checksum: ${{ env.CODESCENE_CLI_SHA256 }}
+          mode: upload
+          access-token: ${{ secrets.CS_ACCESS_TOKEN }}
