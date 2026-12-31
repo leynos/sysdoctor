@@ -192,6 +192,15 @@ reached 3584 MiB. If the map shows no WebAssembly memory, the warning uses the
 non-ArrayBuffer external figure (`external` minus `arrayBuffers`), which reads
 slightly higher.
 
+The row also uses that figure when the map cannot be read, and then says so as
+`WASM map unavailable`, with the reason: `not found` (the process has exited),
+`permission denied` or `read failed`. A failed read is not a measurement of
+zero, and the `[event-loop]` readings and their warning are unaffected. Once a
+Lody process has been found, a row with neither that wording nor a `WASM heap`
+figure means that the map was read and showed no recognized reservation. A row
+that found no process, such as `Unavailable: Lody is not running`, says nothing
+about the map.
+
 The row measures the worker, not the supervisor, and names both process
 identifiers. It says so when the worker is missing, ambiguous, or cannot be
 dated. A log that cannot be read is reported as unavailable or partial, never

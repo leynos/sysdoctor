@@ -13,6 +13,7 @@ from hypothesis import strategies as st
 from test_sysdoctor_lody_memory import UNIT, _line, _maps, _probe
 
 import sysdoctor.lody as lody_api
+import sysdoctor.lody_wasm as wasm_api
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -43,8 +44,8 @@ def test_reservation_near_matches_use_the_journal_proxy(
         f"{guard_start:x}-{guard_end:x} {guard_mode} 00000000 00:00 0\n"
     )
 
-    measure = lody_api._wasm_memories
-    assert measure(UNIT["MainPID"], proc_root) == [], (
+    measure = wasm_api.read_map
+    assert measure(UNIT["MainPID"], proc_root) == wasm_api.WasmMap(), (
         f"{reservation_mib} MiB near match ({writable_mode}, {guard_mode}, "
         f"gap {guard_gap_mib} MiB) must not be measured as WASM"
     )
@@ -87,8 +88,8 @@ def test_adjacent_fragments_preserve_accessible_memory_size(
     )
     (proc_root / UNIT["MainPID"] / "maps").write_text("\n".join(lines) + "\n")
 
-    measure = lody_api._wasm_memories
-    assert measure(UNIT["MainPID"], proc_root) == [accessible_mib], (
+    measure = wasm_api.read_map
+    assert measure(UNIT["MainPID"], proc_root).sizes == (accessible_mib,), (
         f"Adjacent fragments lost {accessible_mib} MiB across {fragment_count} maps"
     )
 
@@ -115,9 +116,9 @@ def test_wasm_reservation_tolerance_has_four_mib_boundary(
         reservation_mib=reservation_mib + offset_mib,
     )
 
-    measure = lody_api._wasm_memories
-    expected = [accessible_mib] if abs(offset_mib) <= 4 else []
-    assert measure(UNIT["MainPID"], proc_root) == expected, (
+    measure = wasm_api.read_map
+    expected = (accessible_mib,) if abs(offset_mib) <= 4 else ()
+    assert measure(UNIT["MainPID"], proc_root).sizes == expected, (
         f"Reservation offset {offset_mib} MiB crossed the four MiB boundary"
     )
 
@@ -155,7 +156,9 @@ def test_memory_row_clamps_a_future_journal_timestamp() -> None:
     readings = lody_api._lody_readings(_line(2848, 848))
     stamp, _values = readings[-1]
 
-    row = lody_api._lody_memory_row([], readings, failed=False, observed_at=stamp - 120)
+    row = lody_api._lody_memory_row(
+        wasm_api.WasmMap(), readings, failed=False, observed_at=stamp - 120
+    )
 
     assert row.startswith("non-ArrayBuffer external 2000 MiB (peak 2000); "), (
         "The fallback row must retain the latest proxy and peak"

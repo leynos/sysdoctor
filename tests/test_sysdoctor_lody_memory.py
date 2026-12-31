@@ -15,6 +15,8 @@ import sysdoctor.lody as lody_api
 
 UNIT = {"ActiveState": "active", "MainPID": "4242"}
 RESERVATION_MIB = 10240
+# A readable map of UNIT's process that holds no WASM reservation.
+NO_WASM_PROC = Path(__file__).parent / "data" / "lody_proc"
 
 
 def _line(external: int, buffers: int, *, age: float = 120.0, lag: int = 22437) -> str:
@@ -65,7 +67,7 @@ def _probe(
     monkeypatch: pytest.MonkeyPatch,
     result: tuple[int, str, bool],
     unit: dict[str, str] = UNIT,
-    proc_root: Path = Path("/nonexistent"),
+    proc_root: Path = NO_WASM_PROC,
 ) -> tuple[str, list[list[str]]]:
     """Run the row against a scripted journal result, recording its commands.
 
