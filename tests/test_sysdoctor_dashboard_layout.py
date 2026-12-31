@@ -5,6 +5,8 @@ import collections
 import os
 import typing as typ
 
+import pytest
+
 import sysdoctor.command as command_api
 import sysdoctor.dashboard as dashboard_api
 import sysdoctor.lody_instance as instance_api
@@ -13,8 +15,6 @@ import sysdoctor.rows as rows_api
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-    import pytest
 
 OTHER = "/srv"
 _INSTANCE = instance_api.Instance("unknown")
@@ -164,3 +164,30 @@ def test_the_lody_instance_row_reports_the_unit_start_time(
         "the row renders the observation it was given"
     )
     assert "heap budget)" in rows["Lody instance"], "with its cause"
+
+
+@pytest.mark.parametrize(
+    ("after", "window"), [(2, (100.0, 160.0)), (1, None)], ids=["rose", "unchanged"]
+)
+def test_the_oom_window_runs_from_the_first_counter_read_to_the_second(
+    monkeypatch: pytest.MonkeyPatch,
+    after: int,
+    window: tuple[float, float] | None,
+) -> None:
+    """Attribution gets both ends of the window, and only when the count rose."""
+    seen: list[tuple[float, float] | None] = []
+
+    def observe(
+        _unit: dict[str, str],
+        _timeout: float,
+        rose_during: tuple[float, float] | None,
+    ) -> instance_api.Instance:
+        """Record the window the dashboard passes on."""
+        seen.append(rose_during)
+        return _INSTANCE
+
+    monkeypatch.setattr(dashboard_api.instance_api, "oom_kills", lambda _unit: after)
+    monkeypatch.setattr(dashboard_api.instance_api, "observe", observe)
+    monkeypatch.setattr(dashboard_api.time, "time", lambda: 160.0)
+    dashboard_api._lody_instance({}, 1.0, (100.0, 1))
+    assert seen == [window], "the window ends when the counter is read again"
