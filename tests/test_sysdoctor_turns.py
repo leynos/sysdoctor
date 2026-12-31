@@ -121,17 +121,19 @@ def test_child_thresholds_are_exclusive_upper_bounds(
     )
 
 
-@pytest.mark.parametrize("role", ["top", "sub"])
-def test_an_unfinished_turn_without_a_write_time_is_unknown(role: str) -> None:
+@pytest.mark.parametrize(
+    ("evidence", "role"),
+    [
+        ("unfinished", "top"),
+        ("unfinished", "sub"),
+        ("finished", "sub"),
+        ("ended_early", "sub"),
+    ],
+)
+def test_a_state_that_needs_a_write_time_is_unknown_without_one(
+    evidence: str, role: str
+) -> None:
     """No write time supports neither a recent state nor a day of silence."""
-    assert turns_api.turn_state("unfinished", None, role) == "unknown", (
-        "unmeasured recency must not be reported as quiet or stale"
-    )
-
-
-@pytest.mark.parametrize("evidence", ["finished", "ended_early"])
-def test_an_ended_child_without_a_write_time_is_unknown(evidence: str) -> None:
-    """A child cannot be placed within the last day without a write time."""
-    assert turns_api.turn_state(evidence, None, "sub") == "unknown", (
-        "unmeasured recency must not be reported as recent"
+    assert turns_api.turn_state(evidence, None, role) == "unknown", (
+        "unmeasured recency must not be reported as recent or stale"
     )
