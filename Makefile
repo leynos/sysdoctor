@@ -133,7 +133,7 @@ check-fmt: check-python-sources build $(MDTABLEFIX) ## Verify formatting
 	}
 	$(MDTABLEFIX) --check $(MDTABLEFIX_SELECT) $(MDTABLEFIX_RULES)
 
-lint: lint-python dead-code duplication lint-actions ## Run linters
+lint: lint-python dead-code duplication lint-actions yamllint ## Run linters
 
 lint-python: check-python-sources build ## Run Python linters
 	$(RUFF) check $(PYTHON_TARGETS)
@@ -181,7 +181,6 @@ duplication: install-nose ## Check every duplication family with the shared gate
 
 lint-actions: build $(ACTIONLINT) $(ACTION_VALIDATOR) ## Validate workflows and local actions
 	$(call ensure_tool,shellcheck)
-	$(UV_ENV) $(UV) tool run --from 'yamllint==1.38.0' yamllint --strict .github
 	$(ACTIONLINT)
 	@set -eu; tmpdir=$$(mktemp -d /tmp/template-actions-XXXXXX); \
 	workflow="$$tmpdir/workflow.yml"; actions="$$tmpdir/actions"; \
@@ -198,3 +197,12 @@ lint-actions: build $(ACTIONLINT) $(ACTION_VALIDATOR) ## Validate workflows and 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?##' $(MAKEFILE_LIST) | \
 	awk 'BEGIN {FS=":.*##"; printf "Available targets:\n"} {gsub(/^[[:space:]]+/, "", $$2); printf "  %-20s %s\n", $$1, $$2}'
+
+YAMLLINT := $(UV) tool run --from 'yamllint==1.38.0' yamllint
+
+# yamllint reads `.yamllint.yml`, which extends `.yamllint-estate.yml`, and
+# resolves that path against the working directory, so it runs from the root.
+.PHONY: yamllint
+yamllint: ## Lint every tracked YAML file strictly
+	git ls-files --cached -- '*.yml' '*.yaml' >/dev/null
+	git ls-files -z '*.yml' '*.yaml' | $(UV_ENV) xargs -0 -r $(YAMLLINT) --strict --
