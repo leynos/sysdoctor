@@ -223,9 +223,9 @@ allowed four modules.
 
 `lody_wasm.read_map` returns a `WasmMap`: the heap sizes, or the reason the
 address-space map could not be read. A readable map without a recognized
-reservation has neither. In both of those cases the row falls back to the
-external-memory proxy from the worker's `[event-loop]` readings, and it names
-the failure only for the first.
+reservation has neither. In both of those cases, once a process to measure has
+been resolved, the row falls back to the external-memory proxy from the worker's
+`[event-loop]` readings, and it names the failure only for the first.
 
 When the unit's `MainPID` is the Lody supervisor, `lody_worker` resolves its
 worker: the single direct child that runs the Lody CLI with `start`, whatever

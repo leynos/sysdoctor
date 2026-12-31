@@ -193,13 +193,15 @@ non-ArrayBuffer external figure (`external` minus `arrayBuffers`), which reads
 slightly higher.
 
 The row also uses that figure when the map cannot be read, and then says so as
-`WASM map unavailable`, with the reason: `not found` (the process has exited),
+`WASM map unavailable`, with the reason: `not found` (there was no map at the
+process's path, which does not by itself show that the process has exited),
 `permission denied` or `read failed`. A failed read is not a measurement of
-zero, and the `[event-loop]` readings and their warning are unaffected. Once a
-Lody process has been found, a row with neither that wording nor a `WASM heap`
+zero, and the `[event-loop]` readings and their warning are unaffected. In a
+row that measured a process, the absence of both that wording and a `WASM heap`
 figure means that the map was read and showed no recognized reservation. A row
-that found no process, such as `Unavailable: Lody is not running`, says nothing
-about the map.
+that measured no process says nothing about the map: for example
+`Unavailable: Lody is not running`, or a supervisor whose worker cannot be
+resolved.
 
 The row measures the worker, not the supervisor, and names both process
 identifiers. It says so when the worker is missing, ambiguous, or cannot be
