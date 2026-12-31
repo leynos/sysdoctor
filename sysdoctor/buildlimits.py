@@ -6,6 +6,8 @@ unknown, and lifetime snapshots are never presented as window deltas.
 
 import math
 
+from sysdoctor.buildlimits_probe import admission_section
+
 
 def _mapping(value: object) -> dict[str, object]:
     """Narrow a JSON object without trusting malformed nested sections.
@@ -114,7 +116,7 @@ def _admission(live: dict[str, object]) -> str:
     if live.get("status") != "ok":
         return f"Unavailable: {_text(live.get('error'))}"
     data = _mapping(live.get("data"))
-    state = _mapping(data.get("admission"))
+    state = _mapping(admission_section(data))
     healthy = data.get("healthy")
     health = (
         "Healthy"

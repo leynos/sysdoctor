@@ -180,6 +180,14 @@ optional pressure data is absent when there were no observations, and lifetime
 high-water or drain counters are never presented as window deltas. Adapter
 metrics are self-reported, so direct-fallback counts are not cache-hit rates.
 
+Two live status shapes exist. `buildlimits` added the `admission` object before
+its first release, v0.1.0, so only supervisors installed from earlier source
+omit it. `buildlimits_probe.admission_section` returns the object when it is
+present, and otherwise tallies `groups[].state` and `queued` from the same
+document, which is what the producer's own counters summarize. It derives no
+readiness verdict, and an unrecognized group state leaves all group counts
+unknown rather than short.
+
 `buildlimits_collect`, `buildlimits_probe`, and `buildlimits` are deliberately
 confined to this companion. They are not a shared diagnostic library, and
 keeping them cohesive is why the companion is allowed three modules.
