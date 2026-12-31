@@ -31,7 +31,9 @@ def turn_state(evidence: str, quiet: float | None, role: str) -> str:
     written; otherwise it is ``quiet``, because a long tool call, an
     interruption and a dead process all look the same from the transcript. A
     child that has been quiet for a day is ``stale``, and a child that ended a
-    day ago is retained ``history`` rather than current activity.
+    day ago is retained ``history`` rather than current activity. Without a
+    write time, recency is unmeasured: an unfinished turn and an ended child
+    are then ``unknown``.
 
     Parameters
     ----------
@@ -48,35 +50,26 @@ def turn_state(evidence: str, quiet: float | None, role: str) -> str:
         One of ``AGENT_STATES``.
     """
     if evidence == "unfinished":
-        return _unfinished_state(quiet, role)
+        return "unknown" if quiet is None else _unfinished_state(quiet, role)
     if role == "sub" and evidence in FINISHED_EVIDENCE:
-        return "history" if _is_day_old(quiet) else evidence
+        return _ended_child_state(evidence, quiet)
     return evidence
 
 
-def _is_day_old(quiet: float | None) -> bool:
-    """Report whether a transcript has been silent for the retention period.
+def _ended_child_state(evidence: str, quiet: float | None) -> str:
+    """Keep a child's ending current for a day, then report it as history.
 
     Returns
     -------
-    bool
-        Whether a write time is known and at least a day old.
+    str
+        The evidence, ``history``, or ``unknown`` without a write time.
     """
-    return quiet is not None and quiet >= AGENT_HISTORY_SECONDS
+    if quiet is None:
+        return "unknown"
+    return "history" if quiet >= AGENT_HISTORY_SECONDS else evidence
 
 
-def _is_abandoned(quiet: float | None) -> bool:
-    """Report whether a child's silence is unknown or a day long.
-
-    Returns
-    -------
-    bool
-        Whether no write time is known, or it is at least a day old.
-    """
-    return quiet is None or _is_day_old(quiet)
-
-
-def _unfinished_state(quiet: float | None, role: str) -> str:
+def _unfinished_state(quiet: float, role: str) -> str:
     """Place an unfinished turn on the working, quiet and stale ladder.
 
     Returns
@@ -84,9 +77,9 @@ def _unfinished_state(quiet: float | None, role: str) -> str:
     str
         ``working``, ``stale`` (children only) or ``quiet``.
     """
-    if quiet is not None and quiet < AGENT_QUIET_SECONDS:
+    if quiet < AGENT_QUIET_SECONDS:
         return "working"
-    if role == "sub" and _is_abandoned(quiet):
+    if role == "sub" and quiet >= AGENT_HISTORY_SECONDS:
         return "stale"
     return "quiet"
 
@@ -107,12 +100,14 @@ def abandoned_by_parent(parent: tuple[str, str], child: tuple[str, str]) -> bool
     Returns
     -------
     bool
-        Whether the child should be reported as ``stale``.
+        Whether the child should be reported as ``stale``. Records without a
+        timestamp cannot be ordered, so they never qualify.
     """
     parent_evidence, parent_stamp = parent
     child_evidence, child_stamp = child
     return (
         parent_evidence in FINISHED_EVIDENCE
         and child_evidence == "unfinished"
+        and bool(child_stamp)
         and child_stamp <= parent_stamp
     )

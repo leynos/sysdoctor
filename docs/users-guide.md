@@ -143,7 +143,8 @@ names its evidence:
   written for 10 minutes. A long tool call, an interrupted turn, and a dead
   turn all look like this.
 - **stale** (sub-agents only): the turn is unfinished, but the parent finished
-  after the child's last record, or the child has been quiet for a day.
+  or ended early no earlier than the child's last record, or the child has been
+  quiet for a day.
 - **idle** (top-level) or **finished <24h** (sub-agents): the last reply ended
   normally.
 - **ended early:** the last reply was an API error or hit `max_tokens`, or a
@@ -152,7 +153,8 @@ names its evidence:
   than a day ago. Claude counts every child transcript of a live session, and a
   long-running session retains hundreds of them, so history is shown apart from
   current activity.
-- **unknown:** no readable lifecycle evidence.
+- **unknown:** no readable lifecycle evidence, or no write time where the
+  state depends on one.
 
 `sysdoctor --json` carries no structured agent counts; the row text appears
 only in `assessments`.

@@ -15,6 +15,9 @@ import sysdoctor.turns as turns_api
         (("finished", "1"), ("unfinished", "2"), False),
         (("unfinished", "2"), ("unfinished", "1"), False),
         (("finished", "2"), ("finished", "1"), False),
+        (("finished", ""), ("unfinished", ""), False),
+        (("finished", "2"), ("unfinished", ""), False),
+        (("finished", ""), ("unfinished", "1"), False),
     ],
     ids=[
         "older-child",
@@ -22,6 +25,9 @@ import sysdoctor.turns as turns_api
         "newer-child",
         "unfinished-parent",
         "finished-child",
+        "neither-dated",
+        "undated-child",
+        "undated-parent",
     ],
 )
 def test_abandoned_by_parent_needs_an_older_unfinished_child(
@@ -103,7 +109,7 @@ def test_settled_evidence_survives_recency_for_top_level_turns(
         (turns_api.AGENT_QUIET_SECONDS, "quiet"),
         (turns_api.AGENT_HISTORY_SECONDS - 1, "quiet"),
         (turns_api.AGENT_HISTORY_SECONDS, "stale"),
-        (None, "stale"),
+        (None, "unknown"),
     ],
 )
 def test_child_thresholds_are_exclusive_upper_bounds(
@@ -112,4 +118,20 @@ def test_child_thresholds_are_exclusive_upper_bounds(
     """Pin the exact 10-minute and 24-hour boundaries for unfinished children."""
     assert turns_api.turn_state("unfinished", quiet, "sub") == state, (
         "the exact threshold decides the state"
+    )
+
+
+@pytest.mark.parametrize("role", ["top", "sub"])
+def test_an_unfinished_turn_without_a_write_time_is_unknown(role: str) -> None:
+    """No write time supports neither a recent state nor a day of silence."""
+    assert turns_api.turn_state("unfinished", None, role) == "unknown", (
+        "unmeasured recency must not be reported as quiet or stale"
+    )
+
+
+@pytest.mark.parametrize("evidence", ["finished", "ended_early"])
+def test_an_ended_child_without_a_write_time_is_unknown(evidence: str) -> None:
+    """A child cannot be placed within the last day without a write time."""
+    assert turns_api.turn_state(evidence, None, "sub") == "unknown", (
+        "unmeasured recency must not be reported as recent"
     )
