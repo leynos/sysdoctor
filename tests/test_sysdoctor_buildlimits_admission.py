@@ -7,14 +7,24 @@ report only the top-level ``queued`` and ``groups`` lists.
 import typing as typ
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 import sysdoctor.buildlimits as buildlimits_api
+import sysdoctor.buildlimits_probe as probe_api
 
 UNKNOWN_COUNTS = "running n/a, draining n/a, server-drain n/a, queued n/a"
 
 
-def _legacy(groups: object, queued: object, *, held: int = 4) -> dict[str, typ.Any]:
-    """Wrap a status document that has no ``admission`` object."""
+def _legacy(
+    groups: object, queued: object, *, held: int | None = None
+) -> dict[str, typ.Any]:
+    """Wrap a status document that has no ``admission`` object.
+
+    The producer holds one token per listed group, so ``held`` follows the list.
+    """
+    if held is None:
+        held = len(groups) if isinstance(groups, list) else 0
     data: dict[str, object] = {"healthy": True, "capacity": 4, "held": held}
     data |= {"groups": groups, "queued": queued}
     return {"status": "ok", "exit_code": 0, "error": None, "data": data}
@@ -30,6 +40,13 @@ def _groups(*states: str) -> list[dict[str, object]]:
 def _requests(count: int) -> list[dict[str, object]]:
     """Describe waiting requests as the status document lists them."""
     return [{"request": index, "waiting_seconds": 0.5} for index in range(count)]
+
+
+def _section(data: dict[str, object]) -> dict[str, object]:
+    """Read the tallied counts of a document without ``admission``."""
+    section = probe_api.admission_section(data)
+    assert isinstance(section, dict), "older documents yield a mapping"
+    return typ.cast("dict[str, object]", section)
 
 
 def _row(live: dict[str, typ.Any]) -> str:
@@ -96,12 +113,42 @@ def test_malformed_groups_leave_every_group_count_unknown(groups: object) -> Non
     )
 
 
-@pytest.mark.parametrize("queued", [None, 7, ["request"], {"request": 1}])
+@pytest.mark.parametrize(
+    "queued",
+    [
+        None,
+        7,
+        ["request"],
+        {"request": 1},
+        [{}],
+        [{"request": "1"}],
+        [{"request": True}],
+        [{"request": 1}, {"waiting_seconds": 0.5}],
+    ],
+)
 def test_malformed_queue_stays_unknown(queued: object) -> None:
     """Only a list of request records is countable."""
     row = _row(_legacy(_groups("running"), queued))
     assert "running 1, draining 0, server-drain 0, queued n/a" in row, (
         "An unreadable queue must not hide readable group states"
+    )
+
+
+@pytest.mark.parametrize(
+    ("groups", "held"),
+    [
+        pytest.param([], 4, id="held-without-groups"),
+        pytest.param(_groups("running"), 4, id="fewer-groups-than-held"),
+        pytest.param(_groups("running", "draining"), 0, id="more-groups-than-held"),
+    ],
+)
+def test_groups_that_disagree_with_held_leave_group_counts_unknown(
+    groups: list[dict[str, object]], held: int
+) -> None:
+    """One reply lists exactly one group per held token, or it is not coherent."""
+    row = _row(_legacy(groups, _requests(1), held=held))
+    assert "running n/a, draining n/a, server-drain n/a, queued 1" in row, (
+        "A contradiction must not be read as a measurement"
     )
 
 
@@ -120,3 +167,50 @@ def test_unavailable_status_reports_no_counts() -> None:
     live: dict[str, typ.Any] = {"status": "unavailable", "data": None}
     live["error"] = "timeout"
     assert _row(live) == "Unavailable: timeout", "A failed probe must stay failed"
+
+
+_STATES = st.lists(st.sampled_from(sorted(probe_api.GROUP_COUNTERS)), max_size=8)
+_BAD_GROUPS = st.sampled_from([None, "running", {}, {"state": 1}, {"state": "paused"}])
+_BAD_REQUESTS = st.sampled_from([None, 3, {}, {"request": "1"}, {"request": -1}])
+
+
+# No deadline: these check counting, and a loaded runner can stall any example.
+@settings(deadline=None)
+@given(states=_STATES, waiting=st.integers(min_value=0, max_value=8))
+def test_group_counts_sum_to_the_listed_groups(states: list[str], waiting: int) -> None:
+    """Every listed group and request is counted exactly once."""
+    data = _legacy(_groups(*states), _requests(waiting))["data"]
+    section = _section(data)
+    queued = section.pop("queued")
+    assert sum(typ.cast("dict[str, int]", section).values()) == len(states), (
+        "one count per held group"
+    )
+    assert queued == waiting, "one count per waiting request"
+
+
+@settings(deadline=None)
+@given(states=_STATES, bad=_BAD_GROUPS, position=st.integers(0, 8))
+def test_any_bad_group_makes_the_group_counts_unknown(
+    states: list[str], bad: object, position: int
+) -> None:
+    """One entry that cannot be read spoils the tally, wherever it is."""
+    groups: list[object] = [*_groups(*states)]
+    groups.insert(position, bad)
+    section = _section(_legacy(groups, [])["data"])
+    assert section == {"queued": 0}, "no partial tally"
+
+
+@settings(deadline=None)
+@given(
+    waiting=st.integers(min_value=0, max_value=8),
+    bad=_BAD_REQUESTS,
+    position=st.integers(0, 8),
+)
+def test_any_bad_request_makes_the_queue_count_unknown(
+    waiting: int, bad: object, position: int
+) -> None:
+    """One record without a request identifier leaves the queue unknown."""
+    queued: list[object] = [*_requests(waiting)]
+    queued.insert(position, bad)
+    section = _section(_legacy([], queued)["data"])
+    assert "queued" not in section, "no partial queue length"

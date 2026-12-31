@@ -185,8 +185,11 @@ def _records(value: object) -> list[dict] | None:
     return records if len(records) == len(value) else None
 
 
-def _group_counts(groups: object) -> dict[str, int]:
-    """Count held groups by state, or nothing if any state is not understood.
+def _group_counts(groups: object, held: object) -> dict[str, int]:
+    """Count held groups by state, or nothing if the list cannot be trusted.
+
+    The producer holds one token per group and reads both in one step, so a
+    list whose length differs from ``held`` is not a measurement.
 
     Returns
     -------
@@ -196,7 +199,9 @@ def _group_counts(groups: object) -> dict[str, int]:
     records = _records(groups)
     states = [] if records is None else [record.get("state") for record in records]
     known = all(isinstance(state, str) and state in GROUP_COUNTERS for state in states)
-    if records is None or not known:
+    if records is None or len(records) != held:
+        return {}
+    if not known:
         return {}
     return {counter: states.count(state) for state, counter in GROUP_COUNTERS.items()}
 
@@ -221,13 +226,20 @@ def admission_section(data: dict[str, object]) -> object:
 
     Examples
     --------
-    >>> admission_section({"groups": [{"state": "running"}], "queued": []})
+    >>> data = {"held": 1, "groups": [{"state": "running"}], "queued": []}
+    >>> admission_section(data)
     {'running': 1, 'draining': 0, 'server_drain': 0, 'queued': 0}
     """
     if "admission" in data:
         return data["admission"]
     waiting = _records(data.get("queued"))
-    counts: dict[str, object] = dict(_group_counts(data.get("groups")))
+    if waiting is not None and not all(
+        is_counter(record.get("request")) for record in waiting
+    ):
+        waiting = None
+    counts: dict[str, object] = dict(
+        _group_counts(data.get("groups"), data.get("held"))
+    )
     if waiting is not None:
         counts["queued"] = len(waiting)
     return counts
