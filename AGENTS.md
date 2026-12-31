@@ -146,7 +146,8 @@
     - `make typecheck` runs `ty check $(PYTHON_TARGETS)`.
       `ty` 0.0.56 and Ruff 0.17.8 run in isolated Python 3.14 tools.
       `make lint-actions` validates workflows and actions with actionlint,
-      action-validator, yamllint 1.38.0, and shellcheck.
+      action-validator and shellcheck; `make yamllint` checks every tracked YAML
+      file with yamllint 1.38.0.
     - `make test` runs `pytest -v -n $(PYTEST_XDIST_WORKERS)`.
     - `make audit` runs `pip-audit`.
   - Temporary lint suppressions must include a link to the planned fix or
