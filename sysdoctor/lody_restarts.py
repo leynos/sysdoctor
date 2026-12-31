@@ -1,0 +1,173 @@
+"""Read the Lody worker's restarts from the supervisor's own log lines.
+
+``lody daemon-runner`` restarts its worker without the unit restarting, so the
+unit's properties never show it. The evidence is in ``~/.lody/logs``: the
+runner's crash lines, and the worker's announcement that it will restart to
+reclaim its heap. The functions here are pure; ``lody_instance`` reads the
+logs, the journal and the cgroup counters.
+"""
+
+import dataclasses
+import operator
+import re
+import typing as typ
+
+import sysdoctor.activity as activity_api
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+OOM_KILL = "OOM kill"
+HEAP_BUDGET = "heap budget"
+# How long before a crash line the kernel's kill may be journalled, and how long
+# after it the service manager's note about that kill may still arrive.
+OOM_LEAD_SECONDS = 10.0
+OOM_LAG_SECONDS = 2.0
+# Only lines written by these components count, so that the same words quoted
+# inside another log message are not mistaken for an event.
+_PREFIX = r"^\S+ \[[A-Z]+\] "
+CRASH = re.compile(
+    _PREFIX + r"\[daemon-runner\] (?:\[[^\]]*\] )*"
+    r"Worker crashed with exit code (\w{1,16}); retrying"
+)
+PLANNED = re.compile(
+    _PREFIX + r"\[start\] .*Loro WebAssembly live heap stays over its limit"
+    r".*then restarting"
+)
+STARTED = re.compile(_PREFIX + r"\[start\] Lody CLI v")
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Restart:
+    """One restart of the worker: when it happened, in epoch seconds, and why."""
+
+    at: float
+    cause: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class OomEvidence:
+    """What shows that the kernel's OOM killer struck.
+
+    ``kills`` are the journal's kill times. ``rose_since`` is the start of the
+    sample window when the cgroup's ``oom_kill`` counter rose during it.
+    """
+
+    kills: cabc.Sequence[float] = ()
+    rose_since: float | None = None
+
+
+def _exit_cause(code: str) -> str:
+    """Name a crash by what the runner reported.
+
+    Returns
+    -------
+    str
+        ``exit code N`` for a status, or the runner's word, such as
+        ``signal``.
+    """
+    return f"exit code {code}" if code.isdigit() else code
+
+
+def _stamped_lines(text: str) -> list[tuple[float, str]]:
+    """Date each distinct line, oldest first.
+
+    Returns
+    -------
+    list[tuple[float, str]]
+        Epoch seconds and the line. A line present in both a live log and its
+        rotated archive appears once; undated lines are dropped.
+    """
+    stamped = []
+    for line in dict.fromkeys(text.splitlines()):
+        stamp = activity_api.line_timestamp(line)
+        if stamp is not None:
+            stamped.append((stamp, line))
+    return sorted(stamped, key=operator.itemgetter(0))
+
+
+def parse_restarts(text: str, since: float) -> list[Restart]:
+    """Find the restarts that Lody's log lines record.
+
+    A planned heap-budget restart counts once, however often it is announced
+    and whether or not the runner also reports the exit as a crash. An
+    announcement that no new worker has followed yet is not a restart.
+
+    Parameters
+    ----------
+    text : str
+        Log lines, each led by an ISO 8601 UTC timestamp.
+    since : float
+        Epoch seconds before which restarts are not returned.
+
+    Returns
+    -------
+    list[Restart]
+        Restarts at or after ``since``, oldest first.
+
+    Examples
+    --------
+    >>> line = (
+    ...     "2026-01-02T03:04:05.000Z [INFO] [daemon-runner] "
+    ...     "Worker crashed with exit code 134; retrying in 1s"
+    ... )
+    >>> [restart.cause for restart in parse_restarts(line, 0.0)]
+    ['exit code 134']
+    """
+    restarts = []
+    announced: float | None = None
+    for stamp, line in _stamped_lines(text):
+        if crash := CRASH.match(line):
+            cause = _exit_cause(crash[1]) if announced is None else HEAP_BUDGET
+            restarts.append(Restart(stamp, cause))
+            announced = None
+        elif PLANNED.match(line):
+            announced = stamp if announced is None else announced
+        elif announced is not None and STARTED.match(line):
+            restarts.append(Restart(announced, HEAP_BUDGET))
+            announced = None
+    return [restart for restart in restarts if restart.at >= since]
+
+
+def _was_oom(at: float, evidence: OomEvidence) -> bool:
+    """Report whether the evidence places an OOM kill at this crash.
+
+    Returns
+    -------
+    bool
+        Whether a journalled kill is close to the crash, or the counter rose
+        over a window that the crash falls in.
+    """
+    window = (-OOM_LAG_SECONDS, OOM_LEAD_SECONDS)
+    if any(window[0] <= at - kill <= window[1] for kill in evidence.kills):
+        return True
+    since = evidence.rose_since
+    return since is not None and at >= since - OOM_LEAD_SECONDS
+
+
+def attribute(restarts: list[Restart], evidence: OomEvidence) -> list[Restart]:
+    """Relabel the crashes that the OOM killer caused.
+
+    Parameters
+    ----------
+    restarts : list[Restart]
+        Restarts as the logs describe them.
+    evidence : OomEvidence
+        Journal and cgroup evidence of kills.
+
+    Returns
+    -------
+    list[Restart]
+        The same restarts; a planned one keeps its cause.
+
+    Examples
+    --------
+    >>> attribute([Restart(105.0, "signal")], OomEvidence(kills=(100.0,)))
+    [Restart(at=105.0, cause='OOM kill')]
+    """
+    return [
+        Restart(restart.at, OOM_KILL)
+        if restart.cause != HEAP_BUDGET and _was_oom(restart.at, evidence)
+        else restart
+        for restart in restarts
+    ]

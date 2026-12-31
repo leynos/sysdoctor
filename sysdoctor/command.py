@@ -67,6 +67,24 @@ LODY_JOURNAL_TAIL = [
     "json",
     "--output-fields=MESSAGE",
 ]
+LODY_OOM_JOURNAL = [
+    "journalctl",
+    "--user",
+    "-u",
+    UNITS[0],
+    # Restarts are counted from local midnight; a kill just before it can
+    # still explain the first of them.
+    "--since",
+    "yesterday",
+    "--grep",
+    "killed by the OOM killer",
+    "--no-pager",
+    "-n",
+    "200",
+    "-o",
+    "json",
+    "--output-fields=MESSAGE",
+]
 CLEANUP_JOURNAL = [
     "journalctl",
     "--user",
@@ -262,14 +280,14 @@ def _is_owner_journal(argv: list[str]) -> bool:
     Returns
     -------
     bool
-        Whether the vector is the Lody event-loop read or the cleanup read.
+        Whether the vector is a Lody journal read or the cleanup read.
     """
     if argv[:2] != ["journalctl", "--user"]:
         return False
     rest = argv[2:]
     if rest[:1] == [LODY_JOURNAL_MARKER]:
         return _is_lody_journal(rest[1:])
-    return argv == CLEANUP_JOURNAL
+    return argv in (CLEANUP_JOURNAL, LODY_OOM_JOURNAL)
 
 
 def _is_lody_journal(rest: list[str]) -> bool:

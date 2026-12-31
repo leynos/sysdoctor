@@ -91,3 +91,11 @@ The layout also changes in two places:
 Update any script, status bar, or alert that matches the old figures in the
 agent rows' text, that watched `Disk /tmp` (its absence means the same
 filesystem as `/`), or that depends on row order.
+
+## Lody instance row
+
+The `Lody instance` row used to start with `started`, giving only the unit's
+start time. It now starts with `daemon started`, followed by the worker's start
+and the worker's restarts for the day. `sysdoctor --json` gains a `lody` object;
+its other keys are unchanged. Update anything that matches the old row text. See
+[Lody instance](users-guide.md#lody-instance).

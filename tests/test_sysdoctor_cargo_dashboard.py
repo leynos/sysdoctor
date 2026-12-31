@@ -59,9 +59,10 @@ def test_json_retains_structured_cargo_snapshot(
     monkeypatch.setattr(
         dashboard_api,
         "dashboard",
-        lambda _args, current, _limits: [
-            ("Cargo cache", companions_api.cargo_locks(current))
-        ],
+        lambda _args, current, _limits: (
+            [("Cargo cache", companions_api.cargo_locks(current))],
+            {},
+        ),
     )
     assert dashboard_api.main() == 0, "JSON rendering must succeed without host probes"
     output = json.loads(capsys.readouterr().out)

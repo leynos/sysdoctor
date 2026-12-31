@@ -73,11 +73,12 @@ def test_json_includes_the_same_buildlimits_snapshot_as_the_assessments(
     monkeypatch.setattr(
         dashboard_api,
         "dashboard",
-        lambda _args, _cargo, limits: list(limits["assessments"].items()),
+        lambda _args, _cargo, limits: (list(limits["assessments"].items()), {}),
     )
     assert dashboard_api.main() == 0, "A blocked snapshot is valid diagnostic output"
     output = json.loads(capsys.readouterr().out)
-    assert set(output) == {"timestamp", "assessments", "cargo_cache", "buildlimits"}, (
+    keys = {"timestamp", "assessments", "cargo_cache", "buildlimits", "lody"}
+    assert set(output) == keys, (
         "the agent-state rows add no structured keys to the JSON"
     )
     assert output["buildlimits"] == snapshot, "Preserve structured telemetry types"

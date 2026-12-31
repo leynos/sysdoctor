@@ -7,6 +7,7 @@ import typing as typ
 
 import sysdoctor.command as command_api
 import sysdoctor.dashboard as dashboard_api
+import sysdoctor.lody_instance as instance_api
 import sysdoctor.rows as rows_api
 
 if typ.TYPE_CHECKING:
@@ -15,6 +16,7 @@ if typ.TYPE_CHECKING:
     import pytest
 
 OTHER = "/srv"
+_INSTANCE = instance_api.Instance("unknown")
 LODY_LABELS = ["Lody", "Lody memory", "Lody log signals", "Lody instance"]
 
 
@@ -106,6 +108,10 @@ def _stub_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rows_api.host_api, "cleanup_health", lambda _units: "rust")
     monkeypatch.setattr(rows_api, "disk_rows", lambda: [("Disk /", "free")])
     monkeypatch.setattr(rows_api, "pressure_text", lambda: "pressure")
+    monkeypatch.setattr(dashboard_api, "_lody_instance", lambda *_args: _INSTANCE)
+    monkeypatch.setattr(
+        dashboard_api.instance_api, "as_json", lambda _seen: {"daemon_started": None}
+    )
 
 
 def test_the_dashboard_places_every_lody_row_straight_after_the_host_rows(
@@ -114,7 +120,7 @@ def test_the_dashboard_places_every_lody_row_straight_after_the_host_rows(
     """The assembled dashboard keeps the four Lody rows contiguous and early."""
     _stub_probes(monkeypatch)
     args = argparse.Namespace(sample=0.05, timeout=1.0, log_window=5.0)
-    rows = dashboard_api.dashboard(
+    rows, lody = dashboard_api.dashboard(
         args, {}, {"assessments": {"Compile admission": "ok"}}
     )
     labels = [label for label, _ in rows]
@@ -125,6 +131,7 @@ def test_the_dashboard_places_every_lody_row_straight_after_the_host_rows(
     )
     assert labels[-2:] == ["Disk /", "Pressure metrics"], "disk and pressure close"
     assert dict(rows)["Lody log signals"] == "signals", "the probe feeds its row"
+    assert lody == {"daemon_started": None}, "the JSON facts come with the rows"
 
 
 def test_the_lody_instance_row_reports_the_unit_start_time(
@@ -142,8 +149,9 @@ def test_the_lody_instance_row_reports_the_unit_start_time(
         {},
         {"assessments": {}},
         "",
+        instance_api.Instance("Mon 2026-11-23 10:00:00 UTC"),
     )
     rows = dict(rows_api.lody_rows(inputs))
-    assert rows["Lody instance"].startswith("started Mon 2026-11-23 10:00:00 UTC;"), (
-        "the instance row keeps the unit's start time"
-    )
+    assert rows["Lody instance"].startswith(
+        "daemon started Mon 2026-11-23 10:00:00 UTC;"
+    ), "the instance row keeps the unit's start time"

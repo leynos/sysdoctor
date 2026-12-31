@@ -35,12 +35,14 @@ STAT_START_TICKS_INDEX = 19
 class Worker:
     """The process that holds Lody's WebAssembly heaps.
 
-    ``pid`` is ``None`` when it cannot be named; ``note`` then says why.
+    ``pid`` is ``None`` when it cannot be named; ``note`` then says why, and
+    ``missing`` is set only when a complete scan found no worker process.
     """
 
     pid: str | None
     runner: str | None = None
     note: str = ""
+    missing: bool = False
 
 
 def _read_entry(path: Path) -> str | None:
@@ -274,7 +276,7 @@ def _from_scan(runner: str, scan: _Scan) -> Worker:
     else:
         detail = "no worker process"
     note = f"Lody runner (PID {runner}) has {detail}; it may be restarting"
-    return Worker(None, runner=runner, note=note)
+    return Worker(None, runner=runner, note=note, missing=not scan.workers)
 
 
 def start_time(pid: str, proc_root: Path = Path("/proc")) -> float | None:

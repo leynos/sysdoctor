@@ -24,11 +24,14 @@ import datetime as dt
 import json
 import shutil
 import textwrap
+import time
 from pathlib import Path
 
 import sysdoctor.buildlimits_snapshot as buildlimits_api
 import sysdoctor.cargo_snapshot as cargo_api
+import sysdoctor.command as command_api
 import sysdoctor.host as host_api
+import sysdoctor.lody_instance as instance_api
 import sysdoctor.mold as mold_api
 import sysdoctor.procfs as procfs_api
 import sysdoctor.rows as rows_api
@@ -40,11 +43,27 @@ MAX_LOG_WINDOW_MINUTES = 60.0
 MIN_TABLE_WIDTH = 40
 
 
+def _lody_instance(
+    unit: dict[str, str], timeout: float, window: tuple[float, int | None]
+) -> instance_api.Instance:
+    """Observe the Lody instance, noting an OOM kill during the sample window.
+
+    Returns
+    -------
+    instance_api.Instance
+        The observation; the cgroup counter counts only when it rose.
+    """
+    since, before = window
+    after = instance_api.oom_kills(unit)
+    rose = before is not None and after is not None and after > before
+    return instance_api.observe(unit, timeout, since if rose else None)
+
+
 def dashboard(
     args: argparse.Namespace,
     cargo_cache: dict,
     buildlimits: dict,
-) -> list[tuple[str, str]]:
+) -> tuple[list[tuple[str, str]], dict]:
     """Gather one bounded snapshot, sampling CPU, swap and mold over one window.
 
     Parameters
@@ -58,21 +77,26 @@ def dashboard(
 
     Returns
     -------
-    list[tuple[str, str]]
-        Dashboard rows in display order, each an area and its assessment.
+    tuple[list[tuple[str, str]], dict]
+        Dashboard rows in display order, each an area and its assessment, and
+        the ``lody`` object for JSON output.
     """
+    units = host_api.services(args.timeout)
+    lody_unit = units.get(command_api.UNITS[0], {})
+    window = (time.time(), instance_api.oom_kills(lody_unit))
     before = host_api.sample()
     mold = mold_api.mold_sample(args.sample)
     after = host_api.sample()
     memory = procfs_api.fields(procfs_api.read(Path("/proc/meminfo")))
     inputs = rows_api.DashboardInputs(
         args,
-        host_api.services(args.timeout),
+        units,
         cargo_cache,
         buildlimits,
         mold,
+        _lody_instance(lody_unit, args.timeout, window),
     )
-    return [
+    rows = [
         rows_api.memory_row(memory),
         rows_api.swap_row(memory, before, after),
         rows_api.cpu_row(before, after),
@@ -82,6 +106,7 @@ def dashboard(
         *rows_api.disk_rows(),
         *rows_api.pressure_rows(),
     ]
+    return rows, instance_api.as_json(inputs.lody)
 
 
 def _dashboard_parser() -> argparse.ArgumentParser:
@@ -200,7 +225,7 @@ def main() -> int:
     args = _arguments()
     cargo_cache = cargo_api.cargo_cache_snapshot(args.timeout)
     buildlimits = buildlimits_api.buildlimits_snapshot(args.timeout)
-    rows = dashboard(args, cargo_cache, buildlimits)
+    rows, lody = dashboard(args, cargo_cache, buildlimits)
     timestamp = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     if args.json:
         print(
@@ -210,6 +235,7 @@ def main() -> int:
                     "assessments": dict(rows),
                     "cargo_cache": cargo_cache,
                     "buildlimits": buildlimits,
+                    "lody": lody,
                 },
                 indent=2,
             )

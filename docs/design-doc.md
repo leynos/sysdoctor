@@ -218,6 +218,13 @@ failed `stat`, and an unlistable directory count as failed reads: the row says
 content is a third state, distinct from a failed read, and the row says that
 earlier content was not scanned.
 
+`lody_instance.observe` builds the `Lody instance` row and the `lody` JSON
+object from one observation. `lody_restarts` is pure: it parses the runner's
+crash lines and the worker's heap-budget announcements, and attributes OOM
+kills from the unit journal and the rise of `memory.events` `oom_kill` across
+the dashboard's sample window. Only lines led by the writing component count,
+so quoted text in other log messages is not an event.
+
 ### 6.2. Agent turns
 
 The Claude and Codex rows count turns from native lifecycle evidence, not from

@@ -198,6 +198,46 @@ dated. A log that cannot be read is reported as unavailable or partial, never
 as a quiet worker. A scan that discarded older content to stay within its 8 MiB
 per-log budget says so instead of claiming that the worker has logged nothing.
 
+### Lody instance
+
+The row gives the daemon's start, as the unit reports it, and the worker's.
+Under `lody daemon-runner` the worker can restart many times without the unit
+restarting, so the row also counts the restarts since local midnight and lists
+the latest three, each with its time and cause:
+
+```text
+daemon started Sun 2026-12-06 22:00:01 CET; worker started Mon 2026-12-07 17:47:21 CET (2 restarts today: 17:18 OOM kill, 17:47 OOM kill); limit events are cumulative for the current cgroup, not rates
+```
+
+A worker that started within a minute of the daemon is shown as `worker
+started with the daemon`. `worker not running` means that the runner has no
+worker: it is between restarts or has given up. `worker unknown` gives the
+reason why no process could be named, for example two candidates.
+
+A cause is one of:
+
+- `OOM kill`: a crash within a few seconds of the unit journal's OOM-killer
+  message, or while the cgroup's `oom_kill` counter rose during the sample
+  window;
+- `heap budget`: a restart that the worker announced to reclaim its
+  WebAssembly heap;
+- `exit code N` or `signal`: what the runner reported, when nothing shows an
+  OOM kill.
+
+The attribution rests on timing. An OOM kill of another process in the unit
+just before an unrelated crash would be read as its cause. `OOM journal
+unavailable` means that the journal could not be read, so a crash shown with its
+exit may have been a kill. Restarts come from `~/.lody/logs`: `at least` means
+that some log could not be read in full, and `restarts today unavailable` that
+none could be read.
+
+In `--json`, `lody.daemon_started` and `lody.worker.started` are ISO 8601 times,
+`lody.worker.pid` is a process identifier, and `lody.worker.restarts` is a list
+of `{"at": ..., "cause": ...}` objects for the current local day. Unobserved
+values are `null`: a `null` list means that the logs could not be read, not that
+there were no restarts. `lody.worker.restarts_complete` is `false` when the list
+may be missing entries.
+
 ### CodeGraph activity
 
 CodeGraph resources and indexing activity come from the dedicated system service
@@ -214,7 +254,7 @@ or rejected. See
 
 ## JSON output
 
-`sysdoctor --json` prints one document with four top-level fields.
+`sysdoctor --json` prints one document with five top-level fields.
 
 - `timestamp` is the local collection time as an ISO 8601 string with a UTC
   offset.
@@ -223,6 +263,8 @@ or rejected. See
   [Cargo cache locks](#cargo-cache-locks).
 - `buildlimits` is the version-1 build-limits snapshot described under
   [Build-limits snapshot](#build-limits-snapshot).
+- `lody` carries the facts behind the `Lody instance` row, described under
+  [Lody instance](#lody-instance).
 
 If a companion fails, times out, or prints a document that does not match its
 contract, the corresponding field holds an explicit unavailable envelope rather
