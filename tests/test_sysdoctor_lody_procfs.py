@@ -195,3 +195,15 @@ def test_absent_log_directory_is_a_quiet_worker(
     proc = _prepared(tmp_path, monkeypatch, logs=False)
     row = lody_api.lody_memory(UNIT, 3, proc)
     assert "No [event-loop] reading from this daemon yet" in row, "nothing is logged"
+
+
+def test_start_time_converts_ticks_since_boot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Add the start ticks, at the clock's tick rate, to the boot time."""
+    monkeypatch.setattr(worker_api.os, "sysconf", lambda _name: 100)
+    (tmp_path / "stat").write_text("btime 1000\n")
+    _process(tmp_path, "7", ["x"], ("1", 250))
+    assert worker_api.start_time("7", tmp_path) == pytest.approx(1002.5), (
+        "250 ticks at 100 per second follow boot by 2.5 seconds"
+    )

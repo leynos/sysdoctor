@@ -49,12 +49,12 @@ class Restart:
 class OomEvidence:
     """What shows that the kernel's OOM killer struck.
 
-    ``kills`` are the journal's kill times. ``rose_since`` is the start of the
-    sample window when the cgroup's ``oom_kill`` counter rose during it.
+    ``kills`` are the journal's kill times. ``rose_during`` is the start and end
+    of the sample window when the cgroup's ``oom_kill`` counter rose during it.
     """
 
     kills: cabc.Sequence[float] = ()
-    rose_since: float | None = None
+    rose_during: tuple[float, float] | None = None
 
 
 def _exit_cause(code: str) -> str:
@@ -132,17 +132,22 @@ def parse_restarts(text: str, since: float) -> list[Restart]:
 def _was_oom(at: float, evidence: OomEvidence) -> bool:
     """Report whether the evidence places an OOM kill at this crash.
 
+    A kill inside a window explains only a crash logged from just before the
+    window opened until the usual lead time after it closed.
+
     Returns
     -------
     bool
-        Whether a journalled kill is close to the crash, or the counter rose
-        over a window that the crash falls in.
+        Whether a journalled kill, or the window in which the counter rose, is
+        close enough to the crash.
     """
-    window = (-OOM_LAG_SECONDS, OOM_LEAD_SECONDS)
-    if any(window[0] <= at - kill <= window[1] for kill in evidence.kills):
-        return True
-    since = evidence.rose_since
-    return since is not None and at >= since - OOM_LEAD_SECONDS
+    kills = [(kill, kill) for kill in evidence.kills]
+    if evidence.rose_during is not None:
+        kills.append(evidence.rose_during)
+    return any(
+        first - OOM_LAG_SECONDS <= at <= last + OOM_LEAD_SECONDS
+        for first, last in kills
+    )
 
 
 def attribute(restarts: list[Restart], evidence: OomEvidence) -> list[Restart]:

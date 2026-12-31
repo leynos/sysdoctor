@@ -8,6 +8,7 @@ import typing as typ
 import sysdoctor.command as command_api
 import sysdoctor.dashboard as dashboard_api
 import sysdoctor.lody_instance as instance_api
+import sysdoctor.lody_restarts as restarts_api
 import sysdoctor.rows as rows_api
 
 if typ.TYPE_CHECKING:
@@ -149,9 +150,17 @@ def test_the_lody_instance_row_reports_the_unit_start_time(
         {},
         {"assessments": {}},
         "",
-        instance_api.Instance("Mon 2026-11-23 10:00:00 UTC"),
+        instance_api.Instance(
+            "Mon 2026-11-23 10:00:00 UTC",
+            worker=200,
+            restarts=(restarts_api.Restart(0.0, "heap budget"),),
+        ),
     )
     rows = dict(rows_api.lody_rows(inputs))
     assert rows["Lody instance"].startswith(
         "daemon started Mon 2026-11-23 10:00:00 UTC;"
     ), "the instance row keeps the unit's start time"
+    assert "(1 restart today: " in rows["Lody instance"], (
+        "the row renders the observation it was given"
+    )
+    assert "heap budget)" in rows["Lody instance"], "with its cause"

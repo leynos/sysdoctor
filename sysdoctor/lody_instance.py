@@ -13,6 +13,7 @@ import time
 import typing as typ
 from pathlib import Path
 
+import sysdoctor.activity as activity_api
 import sysdoctor.command as command_api
 import sysdoctor.lody_logs as logs_api
 import sysdoctor.lody_restarts as restarts_api
@@ -87,11 +88,8 @@ def _journal_kills(timeout: float) -> list[float] | None:
     list[float] | None
         Kill times, or ``None`` when the journal probe failed.
     """
-    code, output, complained = command_api.run_probe(
-        command_api.LODY_OOM_JOURNAL, timeout
-    )
-    empty = command_api.silent_empty(code, output, complained=complained)
-    if command_api.probe_failed(code, complained=complained, empty=empty):
+    output = activity_api.journal_output(command_api.LODY_OOM_JOURNAL, timeout)
+    if output is None:
         return None
     stamps = (_journal_stamp(line) for line in output.splitlines())
     return [stamp for stamp in stamps if stamp is not None]
@@ -110,7 +108,7 @@ def _midnight(now: float) -> float:
 
 
 def _with_restarts(
-    instance: Instance, timeout: float, rose_since: float | None
+    instance: Instance, timeout: float, rose_during: tuple[float, float] | None
 ) -> Instance:
     """Add today's restarts and their causes to an observation.
 
@@ -126,7 +124,7 @@ def _with_restarts(
         return dataclasses.replace(instance, restarts=None)
     found = restarts_api.parse_restarts(logs.text, since)
     kills = _journal_kills(timeout) if found else []
-    evidence = restarts_api.OomEvidence(tuple(kills or ()), rose_since)
+    evidence = restarts_api.OomEvidence(tuple(kills or ()), rose_during)
     return dataclasses.replace(
         instance,
         restarts=tuple(restarts_api.attribute(found, evidence)),
@@ -173,7 +171,7 @@ def _is_running(state: str | None, pid: str) -> bool:
 def observe(
     unit: dict[str, str],
     timeout: float,
-    rose_since: float | None = None,
+    rose_during: tuple[float, float] | None = None,
     proc_root: Path = Path("/proc"),
 ) -> Instance:
     """Gather one observation of the Lody daemon and its worker.
@@ -184,9 +182,9 @@ def observe(
         The Lody service properties.
     timeout : float
         Journal probe budget in seconds.
-    rose_since : float | None
-        Start of the sample window when the cgroup's ``oom_kill`` counter rose
-        during it.
+    rose_during : tuple[float, float] | None
+        Start and end of the sample window when the cgroup's ``oom_kill``
+        counter rose during it.
     proc_root : Path
         Directory holding the process tree, injectable for tests.
 
@@ -207,7 +205,7 @@ def observe(
     pid = unit.get("MainPID", "")
     if _is_running(unit.get("ActiveState"), pid):
         instance = _with_processes(instance, pid, proc_root)
-    return _with_restarts(instance, timeout, rose_since)
+    return _with_restarts(instance, timeout, rose_during)
 
 
 def _moment(stamp: float) -> dt.datetime:

@@ -588,6 +588,14 @@ reason = "Host-probe scenarios keep explicit synthetic procfs, journal and log a
 unit = "tests/test_sysdoctor_cli.py"
 reason = "Imported test scenarios keep explicit arrangements and semantic assertions for separate contracts. Imported locations: tests/test_sysdoctor_cli.py:56-56, tests/test_sysdoctor_cli.py:65-65. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
 
+[[tool.duplication_gate.allow]]
+unit = "tests/test_sysdoctor_lody_instance.py"
+reason = "Rereading the zone is one call, needed both after setting TZ and after restoring it. Locations: the restored_zone and fixed_clock fixtures."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_lody_instance.py", "tests/test_sysdoctor_buildlimits_probe.py"]
+reason = "Unrelated one-line environment overrides: a test zone and a test cache location."
+
 # Skylos treats test-classified paths as entry points, so Vulture supplies
 # dead-helper detection there. Names collected by pytest are entry points;
 # their function bodies and all other definitions remain checked.

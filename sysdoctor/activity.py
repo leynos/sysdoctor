@@ -240,6 +240,20 @@ def _has_indexing_marker(line: str) -> bool:
     )
 
 
+def journal_output(argv: list[str], timeout: float) -> str | None:
+    """Run one allowlisted journal read, keeping failure apart from no match.
+
+    Returns
+    -------
+    str | None
+        The records, empty when nothing matched, or ``None`` when it failed.
+    """
+    code, output, complained = command_api.run_probe(argv, timeout)
+    empty = command_api.silent_empty(code, output, complained=complained)
+    failed = command_api.probe_failed(code, complained=complained, empty=empty)
+    return None if failed else output
+
+
 def indexing(timeout: float) -> str:
     """Check the dedicated engine's system journal without printing messages.
 
@@ -254,11 +268,8 @@ def indexing(timeout: float) -> str:
         Recent indexing evidence, a quiet sampled tail, or unavailable
         evidence when journal access or the probe fails.
     """
-    code, output, complained = command_api.run_probe(
-        command_api.ENGINE_JOURNAL, timeout
-    )
-    empty = command_api.silent_empty(code, output, complained=complained)
-    if command_api.probe_failed(code, complained=complained, empty=empty):
+    output = journal_output(command_api.ENGINE_JOURNAL, timeout)
+    if output is None:
         return "indexing activity unavailable"
     for line in reversed(output.splitlines()):
         if _has_indexing_marker(line):

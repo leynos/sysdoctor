@@ -65,6 +65,7 @@ def test_json_includes_the_same_buildlimits_snapshot_as_the_assessments(
 ) -> None:
     """Expose numeric readiness and history freshness alongside the human rows."""
     snapshot = _snapshot()
+    lody = {"daemon_started": "2026-12-08T10:00:00+00:00", "worker": {"pid": 200}}
     monkeypatch.setattr(sys, "argv", ["sysdoctor", "--json"])
     monkeypatch.setattr(cargo_snapshot_api, "cargo_cache_snapshot", lambda _timeout: {})
     monkeypatch.setattr(
@@ -73,7 +74,7 @@ def test_json_includes_the_same_buildlimits_snapshot_as_the_assessments(
     monkeypatch.setattr(
         dashboard_api,
         "dashboard",
-        lambda _args, _cargo, limits: (list(limits["assessments"].items()), {}),
+        lambda _args, _cargo, limits: (list(limits["assessments"].items()), lody),
     )
     assert dashboard_api.main() == 0, "A blocked snapshot is valid diagnostic output"
     output = json.loads(capsys.readouterr().out)
@@ -81,6 +82,7 @@ def test_json_includes_the_same_buildlimits_snapshot_as_the_assessments(
     assert set(output) == keys, (
         "the agent-state rows add no structured keys to the JSON"
     )
+    assert output["lody"] == lody, "Forward the observed Lody facts unchanged"
     assert output["buildlimits"] == snapshot, "Preserve structured telemetry types"
     assert output["assessments"] == snapshot["assessments"], (
         "Human assessments must derive from the same collected snapshot"

@@ -206,37 +206,39 @@ restarting, so the row also counts the restarts since local midnight and lists
 the latest three, each with its time and cause:
 
 ```text
-daemon started Sun 2026-12-06 22:00:01 CET; worker started Mon 2026-12-07 17:47:21 CET (2 restarts today: 17:18 OOM kill, 17:47 OOM kill); limit events are cumulative for the current cgroup, not rates
+daemon started Sun 2026-12-06 22:00:01 CET; worker started Mon 2026-12-07 17:47:21 CET
+(2 restarts today: 17:18 OOM kill, 17:47 OOM kill); limit events are cumulative for the current cgroup,
+not rates
 ```
 
-A worker that started within a minute of the daemon is shown as `worker
-started with the daemon`. `worker not running` means that the runner has no
-worker: it is between restarts or has given up. `worker unknown` gives the
-reason why no process could be named, for example two candidates.
+A worker that started within a minute of the daemon is shown as
+`worker started with the daemon`. `worker not running` means that the runner
+has no worker: it is between restarts or has given up. `worker unknown` gives
+the reason why no process could be named, for example two candidates.
 
 A cause is one of:
 
-- `OOM kill`: a crash within a few seconds of the unit journal's OOM-killer
-  message, or while the cgroup's `oom_kill` counter rose during the sample
-  window;
+- `OOM kill`: a crash logged from 2 seconds before to 10 seconds after the
+  unit journal's OOM-killer message, or in the same margin around a sample
+  window in which the cgroup's `oom_kill` counter rose;
 - `heap budget`: a restart that the worker announced to reclaim its
   WebAssembly heap;
 - `exit code N` or `signal`: what the runner reported, when nothing shows an
   OOM kill.
 
 The attribution rests on timing. An OOM kill of another process in the unit
-just before an unrelated crash would be read as its cause. `OOM journal
-unavailable` means that the journal could not be read, so a crash shown with its
-exit may have been a kill. Restarts come from `~/.lody/logs`: `at least` means
-that some log could not be read in full, and `restarts today unavailable` that
-none could be read.
+just before an unrelated crash would be read as its cause.
+`OOM journal unavailable` means that the journal could not be read, so a crash
+shown with its exit may have been a kill. Restarts come from `~/.lody/logs`:
+`at least` means that some log could not be read in full, and
+`restarts today unavailable` that none could be read.
 
 In `--json`, `lody.daemon_started` and `lody.worker.started` are ISO 8601 times,
-`lody.worker.pid` is a process identifier, and `lody.worker.restarts` is a list
-of `{"at": ..., "cause": ...}` objects for the current local day. Unobserved
-values are `null`: a `null` list means that the logs could not be read, not that
-there were no restarts. `lody.worker.restarts_complete` is `false` when the list
-may be missing entries.
+`lody.worker.pid` is a process identifier, and `lody.worker.restarts` is a
+list of `{"at": ..., "cause": ...}` objects for the current local day.
+Unobserved values are `null`: a `null` list means that the logs could not be
+read, not that there were no restarts. `lody.worker.restarts_complete` is
+`false` when the list may be missing entries.
 
 ### CodeGraph activity
 

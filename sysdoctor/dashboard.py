@@ -56,7 +56,7 @@ def _lody_instance(
     since, before = window
     after = instance_api.oom_kills(unit)
     rose = before is not None and after is not None and after > before
-    return instance_api.observe(unit, timeout, since if rose else None)
+    return instance_api.observe(unit, timeout, (since, time.time()) if rose else None)
 
 
 def dashboard(

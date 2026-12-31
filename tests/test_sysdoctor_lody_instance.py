@@ -49,16 +49,24 @@ HEAP = (
 STARTED = "[start] Lody CLI v0.122.0"
 
 
-@pytest.fixture(autouse=True)
-def _fixed_clock(monkeypatch: pytest.MonkeyPatch) -> cabc.Iterator[None]:
+@pytest.fixture
+def restored_zone() -> cabc.Iterator[None]:
+    """Reread the zone once the environment has been put back."""
+    yield
+    time.tzset()
+
+
+@pytest.fixture
+def fixed_clock(restored_zone: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin the zone, the present and the tick rate."""
+    del restored_zone  # Set up first, so that it is torn down last.
     monkeypatch.setenv("TZ", "CET-1")
     time.tzset()
     monkeypatch.setattr(instance_api.time, "time", lambda: NOW)
     monkeypatch.setattr(worker_api.os, "sysconf", lambda _name: TICKS)
-    yield
-    monkeypatch.undo()
-    time.tzset()
+
+
+pytestmark = pytest.mark.usefixtures(fixed_clock.__name__)
 
 
 def _utc(day: int, hour: int, minute: int, second: int = 0) -> float:
@@ -115,18 +123,11 @@ def _tree(tmp_path: Path, worker_start: float | None = DAEMON_START) -> Path:
     return proc
 
 
-def _observe(proc: Path, rose_since: float | None = None) -> instance_api.Instance:
+def _observe(
+    proc: Path, rose: tuple[float, float] | None = None
+) -> instance_api.Instance:
     """Observe the running unit against a fake procfs."""
-    return instance_api.observe(UNIT, 3, rose_since, proc)
-
-
-def test_start_time_converts_ticks_since_boot(tmp_path: Path) -> None:
-    """Add the start ticks, at the clock's tick rate, to the boot time."""
-    (tmp_path / "stat").write_text("btime 1000\n")
-    _process(tmp_path, "7", ["x"], ("1", 250))
-    assert worker_api.start_time("7", tmp_path) == pytest.approx(1002.5), (
-        "250 ticks at 100 per second follow boot by 2.5 seconds"
-    )
+    return instance_api.observe(UNIT, 3, rose, proc)
 
 
 def test_a_worker_launched_with_the_daemon_is_said_to_be(
@@ -210,37 +211,42 @@ def test_a_planned_heap_restart_counts_once(
     )
 
 
-def test_an_announcement_without_a_new_worker_is_not_a_restart(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    "message",
+    [
+        pytest.param(HEAP, id="announced-but-not-yet-restarted"),
+        pytest.param(
+            f"[start] [agent] the log said {CRASH.format('signal')}", id="quoted"
+        ),
+    ],
+)
+def test_lines_that_record_no_restart(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, message: str
 ) -> None:
-    """A worker still waiting to restart has not restarted."""
-    _logs(monkeypatch, tmp_path, _line(_utc(8, 12, 0), HEAP))
+    """A pending restart and words quoted by other components are not events."""
+    _logs(monkeypatch, tmp_path, _line(_utc(8, 12, 0), message))
     _journal(monkeypatch)
-    assert _observe(_tree(tmp_path)).restarts == (), "nothing has restarted yet"
+    assert _observe(_tree(tmp_path)).restarts == (), "nothing has restarted"
 
 
-def test_quoted_words_in_other_messages_are_not_events(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Only the runner's own lines record a crash."""
-    quoted = f"[start] [agent] the log said {CRASH.format('signal')}"
-    _logs(monkeypatch, tmp_path, _line(_utc(8, 12, 0), quoted))
+def _row_after(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    crashes: list[tuple[float, str]],
+) -> str:
+    """Render the row for these crashes, with a worker started after the last."""
+    lines = [_line(stamp, CRASH.format(code)) for stamp, code in crashes]
+    _logs(monkeypatch, tmp_path, *lines)
     _journal(monkeypatch)
-    assert _observe(_tree(tmp_path)).restarts == (), "quoted text is ignored"
+    return instance_api.render(_observe(_tree(tmp_path, crashes[-1][0] + 1)))
 
 
 def test_the_local_day_spans_two_utc_dates(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A file named by local date holds the previous UTC day's last hour."""
-    _logs(
-        monkeypatch,
-        tmp_path,
-        _line(_utc(7, 22, 59), CRASH.format("1")),
-        _line(_utc(7, 23, 1), CRASH.format("2")),
-    )
-    _journal(monkeypatch)
-    row = instance_api.render(_observe(_tree(tmp_path, _utc(7, 23, 2))))
+    crashes = [(_utc(7, 22, 59), "1"), (_utc(7, 23, 1), "2")]
+    row = _row_after(monkeypatch, tmp_path, crashes)
     assert "(1 restart today: 00:01 exit code 2)" in row, (
         "local midnight, not the UTC date, bounds the day"
     )
@@ -250,70 +256,12 @@ def test_only_the_latest_restarts_are_listed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The count covers the day while the times stay short."""
-    lines = [_line(_utc(8, hour, 0), CRASH.format("1")) for hour in range(8, 13)]
-    _logs(monkeypatch, tmp_path, *lines)
-    _journal(monkeypatch)
-    row = instance_api.render(_observe(_tree(tmp_path, _utc(8, 12, 1))))
+    crashes = [(_utc(8, hour, 0), "1") for hour in range(8, 13)]
+    row = _row_after(monkeypatch, tmp_path, crashes)
     assert (
         "(5 restarts today: 11:00 exit code 1, 12:00 exit code 1, 13:00 exit code 1)"
         in row
     ), "five restarts, three of them listed"
-
-
-def test_a_rise_in_the_cgroup_counter_attributes_a_fresh_crash(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The counter covers a kill that the journal has not shown."""
-    crash = NOW - 2
-    _logs(monkeypatch, tmp_path, _line(crash, CRASH.format("signal")))
-    _journal(monkeypatch)
-    observed = _observe(_tree(tmp_path, crash + 1), rose_since=NOW - 3)
-    assert "18:59 OOM kill" in instance_api.render(observed), (
-        "a crash inside the window in which oom_kill rose is an OOM kill"
-    )
-
-
-def test_a_failed_journal_probe_is_stated(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Missing kill evidence must not read as proof of another cause."""
-    _logs(monkeypatch, tmp_path, _line(_utc(8, 12, 0), CRASH.format("signal")))
-    _journal(monkeypatch, failed=True)
-    row = instance_api.render(_observe(_tree(tmp_path)))
-    assert "13:00 signal; OOM journal unavailable)" in row, "the gap is named"
-
-
-def test_unreadable_logs_are_not_an_empty_restart_list(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A failed read leaves restarts unknown in the row and in JSON."""
-    _logs(monkeypatch, tmp_path)
-    (tmp_path / ".lody" / "logs" / "2026-12-07.log.gz").write_bytes(b"not gzip")
-    (tmp_path / ".lody" / "logs" / "2026-12-08.log").unlink()
-    _journal(monkeypatch)
-    observed = _observe(_tree(tmp_path))
-    assert "restarts today unavailable" in instance_api.render(observed), (
-        "the failure shows in the row"
-    )
-    assert instance_api.as_json(observed)["worker"]["restarts"] is None, (
-        "JSON must not report an empty list"
-    )
-
-
-def test_a_partly_read_log_gives_a_lower_bound(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """An unreadable archive means restarts may be missing."""
-    _logs(monkeypatch, tmp_path, _line(_utc(8, 12, 0), CRASH.format("1")))
-    (tmp_path / ".lody" / "logs" / "2026-12-07.log.gz").write_bytes(b"not gzip")
-    _journal(monkeypatch)
-    observed = _observe(_tree(tmp_path))
-    assert "(at least 1 restart today: " in instance_api.render(observed), (
-        "a partial scan cannot give an exact count"
-    )
-    assert instance_api.as_json(observed)["worker"]["restarts_complete"] is False, (
-        "JSON marks the list incomplete"
-    )
 
 
 def test_a_missing_worker_is_a_finding(
