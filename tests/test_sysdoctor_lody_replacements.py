@@ -24,11 +24,13 @@ from test_sysdoctor_lody_instance import (
     restored_zone,
 )
 
+import sysdoctor.lody_events as events_api
 import sysdoctor.lody_log_lines as lines_api
 import sysdoctor.lody_report as report_api
 import sysdoctor.lody_restarts as restarts_api
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
 __all__ = ["fixed_clock", "restored_zone"]
@@ -141,6 +143,98 @@ def test_the_count_is_one_per_replacement(episodes: list[str]) -> None:
     further = episodes.count("remote-then-crash")
     counted = len(_causes(LAUNCHED, WORKER, *messages))
     assert counted == len(episodes) + further - retried, episodes
+
+
+type _Find = cabc.Callable[
+    [cabc.Sequence[events_api.Event], float], list[restarts_api.Restart]
+]
+_EPISODE_LISTS = st.lists(st.sampled_from(sorted(EPISODES)), min_size=1, max_size=8)
+
+
+def _events(episodes: list[str]) -> list[events_api.Event]:
+    """Read the events of a launch and these episodes, ten seconds a line."""
+    lines = (LAUNCHED, WORKER, *(line for name in episodes for line in EPISODES[name]))
+    noon = _utc(8, 12, 0)
+    return lines_api.read_events(
+        "\n".join(_line(noon + 10 * number, text) for number, text in enumerate(lines))
+    )
+
+
+def _check_arrival_order(find: _Find) -> None:
+    """Require ``find`` to give one result however the events arrive."""
+
+    @settings(deadline=None, database=None)
+    @given(episodes=_EPISODE_LISTS, data=st.data())
+    def check(episodes: list[str], data: st.DataObject) -> None:
+        """Compare a shuffle of the events with the events in time order."""
+        events = _events(episodes)
+        shuffled = data.draw(st.permutations(events))
+        assert find(shuffled, 0.0) == find(events, 0.0), "arrival order matters"
+
+    check()
+
+
+def _check_since(find: _Find) -> None:
+    """Require a later ``since`` only to leave out the earlier restarts."""
+
+    @settings(deadline=None, database=None)
+    @given(episodes=_EPISODE_LISTS, data=st.data())
+    def check(episodes: list[str], data: st.DataObject) -> None:
+        """Compare a drawn day's start with the whole history."""
+        events = _events(episodes)
+        since = data.draw(st.sampled_from(events)).at + data.draw(
+            st.sampled_from([-1, 0, 1])
+        )
+        everything = find(events, 0.0)
+        found = find(events, since)
+        assert found == [item for item in everything if item.at >= since], (
+            "the earlier restarts alone are left out"
+        )
+        assert [item.at for item in found] == sorted(item.at for item in found), (
+            "oldest first"
+        )
+
+    check()
+
+
+def test_the_order_of_arrival_does_not_matter() -> None:
+    """The events are read in time order, whatever order they come in."""
+    _check_arrival_order(restarts_api.find_restarts)
+
+
+def test_since_only_leaves_out_the_earlier_restarts() -> None:
+    """What happened before ``since`` still explains what happened after."""
+    _check_since(restarts_api.find_restarts)
+
+
+def _read_unsorted(
+    events: cabc.Sequence[events_api.Event], since: float
+) -> list[restarts_api.Restart]:
+    """Read the events as they arrive."""
+    history = restarts_api._History()
+    for event in events:
+        history.read(event)
+    return [item for item in history.found if item.at >= since]
+
+
+def _filter_before_reading(
+    events: cabc.Sequence[events_api.Event], since: float
+) -> list[restarts_api.Restart]:
+    """Drop the earlier events, and so what they explain."""
+    later = [event for event in events if event.at >= since]
+    return restarts_api.find_restarts(later, since)
+
+
+def test_the_order_property_catches_a_missing_sort() -> None:
+    """Plant the fault of trusting the order of arrival."""
+    with pytest.raises(AssertionError, match="arrival order"):
+        _check_arrival_order(_read_unsorted)
+
+
+def test_the_since_property_catches_filtering_before_reading() -> None:
+    """Plant the fault of forgetting what came before ``since``."""
+    with pytest.raises(AssertionError, match="left out"):
+        _check_since(_filter_before_reading)
 
 
 def test_a_replaced_worker_did_not_start_with_the_daemon(
