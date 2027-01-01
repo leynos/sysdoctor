@@ -74,7 +74,10 @@ def test_json_includes_the_same_buildlimits_snapshot_as_the_assessments(
     monkeypatch.setattr(
         dashboard_api,
         "dashboard",
-        lambda _args, _cargo, limits: (list(limits["assessments"].items()), lody),
+        lambda _args, _cargo, limits, _proc_root: (
+            list(limits["assessments"].items()),
+            lody,
+        ),
     )
     assert dashboard_api.main() == 0, "A blocked snapshot is valid diagnostic output"
     output = json.loads(capsys.readouterr().out)
