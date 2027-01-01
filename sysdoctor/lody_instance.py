@@ -95,7 +95,7 @@ def _journal_kills(timeout: float) -> tuple[list[float], str]:
     -------
     tuple[list[float], str]
         Kill times, and the journal's gap: ``""``, ``unavailable`` when the
-        probe failed, ``cannot tell: no reload record`` when there are notices
+        probe failed, ``cannot tell: no reload record`` when notices repeat
         but nothing shows that reload lines can be read, or ``incomplete`` when
         it returned as many records as it may, so older ones may be missing.
     """
@@ -111,10 +111,9 @@ def _journal_kills(timeout: float) -> tuple[list[float], str]:
         if unit == command_api.UNITS[0] and "killed by the OOM killer" in message
     ]
     # Every other record comes from the function that logs reloads, which is
-    # matched by an internal name. With none, a notice may be a repeat.
-    if notices and not any(
-        message.startswith("Reloading") for _, message, _ in records
-    ):
+    # matched by an internal name. With none, repeated notices may be repeats.
+    is_blind = not any(message.startswith("Reloading") for _, message, _ in records)
+    if is_blind and len(notices) > 1:
         return [], "cannot tell: no reload record"
     finished = [
         stamp

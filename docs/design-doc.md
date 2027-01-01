@@ -240,11 +240,11 @@ the probe's budget on a large journal: the notice by systemd's message ID for a
 unit out of memory, and reload lines, which have no ID, by the function that
 logs them (`CODE_FUNC=invoke_main_loop`, seen in systemd 257 and 258). That
 name is internal to systemd. If a release changes it, no reload line is read,
-and a repeated notice cannot be told from a kill. So when there are notices but
-no line from that function, the journal names no kill and the row says
-`OOM journal cannot tell: no reload record`; a day with notices and no
-daemon-reload reads the same way. A rise in the cgroup counter still names a
-kill.
+and a repeated notice cannot be told from a kill. A day without a daemon-reload
+is normal, so one notice with no line from that function still reads as a kill.
+Only repeated notices with no such line are doubted: the journal then names no
+kill and the row says `OOM journal cannot tell: no reload record`. A rise in
+the cgroup counter still names a kill.
 
 `lody_restart_scan` reads the logs for that parser in its own pass. The shared
 8 MiB budget keeps only a log's newest part, which on a busy host hid the

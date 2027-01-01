@@ -1,4 +1,4 @@
-"""Build the ``sysdoctor`` dashboard rows from one bounded snapshot.
+"""Build the ``sysdoctor`` dashboard rows.
 
 Each section owns its own builder, so a probe that fails marks only its own row
 unavailable. The dashboard hands the builders the unit properties, samples and
