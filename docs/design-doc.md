@@ -77,13 +77,18 @@ accepts these shapes only:
   units.
 - `journalctl --user` for the Lody event-loop read, with a digits-only,
   non-zero `_PID=` selector, and for the Rust cleanup service's last 60 records.
-- The scratch sweep's last 20 summary lines. A summary counts only when it was
-  written since the sweep's last run started.
+- The scratch sweep's last 20 summary lines. A summary counts only when its
+  `_SYSTEMD_INVOCATION_ID` equals the service's `InvocationID`, which the unit
+  read returns: times cannot tell two runs apart, because a run's start is
+  given in whole seconds. A user service's output carries that field, and the
+  manager keeps the identifier after a oneshot has finished (seen in systemd
+  258). Without either, the run mode is unknown.
 
   ```bash
   journalctl --user -u stale-scratch-sweep.service \
     --grep '^(would remove|removed) [0-9]+ directories, about ' \
-    --no-pager -n 20 -o json --output-fields=MESSAGE
+    --no-pager -n 20 -o json \
+    --output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID
   ```
 
 - The OOM notice read behind [restart attribution](#61-lody-memory):

@@ -32,7 +32,7 @@ PROPERTIES = (
     "Id,ActiveState,SubState,LoadState,MainPID,ControlGroup,MemoryCurrent,"
     "MemoryHigh,MemoryMax,MemorySwapCurrent,TasksCurrent,TasksMax,"
     "ExecMainStartTimestamp,ExecMainExitTimestamp,ExecMainCode,ExecMainStatus,"
-    "Result,UnitFileState,LastTriggerUSec,NextElapseUSecRealtime"
+    "Result,UnitFileState,LastTriggerUSec,NextElapseUSecRealtime,InvocationID"
 )
 UNITS = (
     "lody-daemon.service",

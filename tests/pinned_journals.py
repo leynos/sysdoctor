@@ -56,5 +56,5 @@ SWEEP_JOURNAL = (
     "20",
     "-o",
     "json",
-    "--output-fields=MESSAGE",
+    "--output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID",
 )

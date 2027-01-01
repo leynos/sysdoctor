@@ -4,11 +4,8 @@ A sweep that silently fails, or only ever runs dry, lets the disk fill. Each
 row says the last result and when it ran, or that the timer is not installed.
 """
 
-import datetime as dt
 import json
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - only its result type; no process runs.
-import time
-import typing as typ
 
 import pytest
 from hypothesis import given, settings
@@ -18,26 +15,14 @@ import sysdoctor.command as command_api
 import sysdoctor.host as host_api
 import sysdoctor.timers as timers_api
 
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
 STARTED = "Fri 2027-01-01 03:00:01 UTC"
-STARTED_AT = dt.datetime(2027, 1, 1, 3, 0, 1, tzinfo=dt.UTC).timestamp()
+# The second in which the last run started, and every journal line is stamped.
+STARTED_AT = 1_798_772_401
+# The invocation identifiers of the last run and of the one before it.
+THIS_RUN = "0f" * 16
+EARLIER_RUN = "e1" * 16
 RAN = "Fri 2027-01-01 03:00:05 UTC"
 STEMS = ("stale-scratch-sweep", "uv-cache-prune")
-
-
-@pytest.fixture
-def utc(monkeypatch: pytest.MonkeyPatch) -> cabc.Iterator[None]:
-    """Run in the zone that the fixture's unit timestamps name."""
-    monkeypatch.setenv("TZ", "UTC")
-    time.tzset()
-    yield
-    monkeypatch.undo()
-    time.tzset()
-
-
-pytestmark = pytest.mark.usefixtures(utc.__name__)
 
 
 def _units(
@@ -51,6 +36,7 @@ def _units(
         "ActiveState": "inactive",
         "Result": "success",
         "ExecMainStatus": "0",
+        "InvocationID": THIS_RUN,
         "ExecMainStartTimestamp": STARTED,
         "ExecMainExitTimestamp": RAN,
     }
@@ -67,18 +53,20 @@ def _units(
     }
 
 
-def _record(message: str | tuple[float, str]) -> str:
-    """Export one message, stamped seconds after the last run's start."""
-    after, text = message if isinstance(message, tuple) else (2.0, message)
-    stamp = str(int((STARTED_AT + after) * 1e6))
-    return json.dumps({"__REALTIME_TIMESTAMP": stamp, "MESSAGE": text})
+def _record(message: str | tuple[str | None, str]) -> str:
+    """Export one message with its run's identifier, the last run's unless said."""
+    run, text = message if isinstance(message, tuple) else (THIS_RUN, message)
+    fields = {"__REALTIME_TIMESTAMP": str(int((STARTED_AT + 0.3) * 1e6))}
+    if run is not None:
+        fields["_SYSTEMD_INVOCATION_ID"] = run
+    return json.dumps(fields | {"MESSAGE": text})
 
 
 class _Journal:
     """Answer as the shared journal reader would, and note the reads asked for."""
 
     def __init__(
-        self, *messages: str | tuple[float, str], failed: bool = False
+        self, *messages: str | tuple[str | None, str], failed: bool = False
     ) -> None:
         """Script the sweep journal's records."""
         self.calls: list[list[str]] = []
@@ -241,36 +229,36 @@ REAL = "removed 5 directories, about 9 bytes; kept 0"
 NO_SUMMARY = "; run mode unknown: no run summary in the journal"
 
 
+DRY_NOTE = "; dry run: would remove 3 directories, 2.0 GiB"
+
+
 @pytest.mark.parametrize(
-    ("message", "note"),
+    ("messages", "note"),
     [
-        # The journal lost the last run's line and holds an earlier run's.
-        pytest.param((-86400.0, REAL), NO_SUMMARY, id="old-real-line-only"),
-        pytest.param((-86400.0, DRY), NO_SUMMARY, id="old-dry-line-only"),
-        pytest.param(
-            (0.3, DRY),
-            "; dry run: would remove 3 directories, 2.0 GiB",
-            id="in-the-same-second-as-the-start",
-        ),
+        # The journal lost the last run's line and holds an earlier run's,
+        # written in the same second as the last run started.
+        pytest.param(((EARLIER_RUN, REAL),), NO_SUMMARY, id="earlier-real-line-only"),
+        pytest.param(((EARLIER_RUN, DRY),), NO_SUMMARY, id="earlier-dry-line-only"),
+        pytest.param(((None, DRY),), NO_SUMMARY, id="a-line-with-no-identifier"),
+        pytest.param((DRY,), DRY_NOTE, id="the-last-runs-own-line"),
+        pytest.param((DRY, (EARLIER_RUN, REAL)), DRY_NOTE, id="another-run-after-it"),
     ],
 )
 def test_only_the_last_runs_summary_tells_its_mode(
-    message: tuple[float, str], note: str
+    messages: tuple[str | tuple[str | None, str], ...], note: str
 ) -> None:
-    """An earlier run's line says nothing about the last one."""
-    journal = _Journal(message)
-    row = _rows(_units("stale-scratch-sweep"), journal)["Scratch sweep"]
+    """A line from any other invocation says nothing about the last one."""
+    row = _rows(_units("stale-scratch-sweep"), _Journal(*messages))["Scratch sweep"]
     assert row.endswith(note), row
-    assert note or "dry run" not in row, row
 
 
-@pytest.mark.parametrize("started", ["", "n/a", "Fri 2027-01-01 UTC"])
-def test_without_the_runs_start_the_mode_is_unknown(started: str) -> None:
-    """No summary can be tied to a run whose start cannot be read."""
+def test_without_the_runs_identifier_the_mode_is_unknown() -> None:
+    """No summary can be tied to a run that the manager does not identify."""
     journal = _Journal(REAL)
-    units = _units("stale-scratch-sweep", {"ExecMainStartTimestamp": started})
+    units = _units("stale-scratch-sweep", {"InvocationID": ""})
     row = _rows(units, journal)["Scratch sweep"]
-    assert row.endswith("; run mode unknown: run start unreadable"), row
+    assert row.endswith("; run mode unknown: run identity unreadable"), row
+    assert not journal.calls, "there is nothing to match"
 
 
 # No deadline: pure rendering, and a loaded runner can stall any example.

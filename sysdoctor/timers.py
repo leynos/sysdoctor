@@ -1,8 +1,8 @@
 """Report the scratch-sweep and uv-cache-prune user timers.
 
-Unit properties give each row its health. The sweep's own journal summary, if
-written since the last run started, says whether that run was a dry run, which
-removes nothing.
+Unit properties give each row its health. The sweep's own journal summary says
+whether its last run was a dry run, which removes nothing. A summary is that
+run's only when it carries the service's invocation identifier.
 """
 
 import re
@@ -21,29 +21,29 @@ SUMMARY = re.compile(
 
 
 def _sweep_mode(
-    started: float | None, timeout: float, read: journal_api.JournalReader
+    invocation: str, timeout: float, read: journal_api.JournalReader
 ) -> str:
     """Say whether the sweep's last run was a dry run.
 
-    Only a summary written since that run started is its own: the journal may
-    have lost the line, and then an earlier run's would answer for it.
+    Only a summary from that invocation is its own. Times cannot tell: a start
+    is given in whole seconds, and the journal may have lost the run's line and
+    kept an earlier one from the same second.
 
     Returns
     -------
     str
         A semicolon-led note, empty when the last run removed for real.
     """
-    if started is None:
-        return "; run mode unknown: run start unreadable"
+    if not invocation:
+        return "; run mode unknown: run identity unreadable"
     output = read(command_api.SWEEP_JOURNAL, timeout)
     if output is None:
         return "; run mode unknown: journal unavailable"
     for record in reversed(output.splitlines()):
         entry = journal_api.entry(record)
-        if entry and (found := SUMMARY.match(entry[1])):
-            # The start has whole seconds, so a line in that second counts.
-            if entry[0] < started:
-                break
+        if entry is None or entry[2].get("_SYSTEMD_INVOCATION_ID") != invocation:
+            continue
+        if found := SUMMARY.match(entry[1]):
             if found[1] != "would remove":
                 return ""
             size = unit_api.gib(int(found[3]))
@@ -93,8 +93,7 @@ def timer_rows(
     sweep = host_api.timer_health(units, SWEEP)
     service = units.get(f"{SWEEP}.service", {})
     if _has_succeeded(service):
-        started = unit_api.timestamp(service.get("ExecMainStartTimestamp") or "")
-        sweep += _sweep_mode(started, timeout, read)
+        sweep += _sweep_mode(service.get("InvocationID", ""), timeout, read)
     return [
         ("Scratch sweep", sweep),
         ("uv cache prune", host_api.timer_health(units, PRUNE)),
