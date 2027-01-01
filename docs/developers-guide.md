@@ -174,7 +174,8 @@ modules split by what they may touch:
   within byte, line and time caps, on the clock it is given; the time cap
   covers the listing too.
 - `lody_journal.py` makes the journal reads through an injected `JournalReader`,
-  and alone knows the journal's field names and message texts.
+  reads each record with `journal.entry`, and turns it into a typed event; it
+  alone knows the message texts.
 - `lody_argv.py` says from a process's arguments whether it is the worker. It is
   pure; `lody_worker.py` does the procfs reads and asks it.
 - `lody_instance.py` observes, each step taking only the port it reads. Its
