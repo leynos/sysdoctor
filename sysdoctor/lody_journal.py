@@ -1,8 +1,9 @@
 """Read the user's service manager's journal records about Lody's OOM kills.
 
 ``kills`` runs the two fixed reads in ``command_journals`` and turns their
-records into the values that ``lody_kills`` weighs; the second read runs
-only when that module asks for it.
+records into the typed events that ``lody_kills`` weighs; it alone knows their
+fields and message texts. The second read runs only when that module asks for
+it.
 """
 
 import json
@@ -22,13 +23,13 @@ if typ.TYPE_CHECKING:
 type JournalReader = cabc.Callable[[list[str], float], str | None]
 
 
-def _journal_record(line: str) -> kills_api.Message | None:
+def _journal_record(line: str) -> tuple[float, str, str] | None:
     """Read one JSON journal record's time, message and unit.
 
     Returns
     -------
-    sysdoctor.lody_kills.Message | None
-        The record's message, or ``None`` for an unusable record.
+    tuple[float, str, str] | None
+        Epoch seconds, message and unit, or ``None`` for an unusable record.
     """
     try:
         record = json.loads(line)
@@ -37,9 +38,26 @@ def _journal_record(line: str) -> kills_api.Message | None:
         unit = record.get("USER_UNIT", "")
     except ValueError, KeyError, TypeError:
         return None
-    if not isinstance(message, str):
-        return None
-    return kills_api.Message(stamp, message, unit)
+    return (stamp, message, unit) if isinstance(message, str) else None
+
+
+def _journal_event(
+    record: tuple[float, str, str],
+) -> kills_api.JournalEvent | None:
+    """Say what one of the service manager's messages reports.
+
+    Returns
+    -------
+    sysdoctor.lody_kills.JournalEvent | None
+        An OOM notice or a sign of a reload, or ``None`` for any other message.
+    """
+    stamp, message, unit = record
+    if "killed by the OOM killer" in message:
+        return kills_api.OomNotice(stamp, unit)
+    if message.startswith("Reloading"):
+        finished = message.startswith("Reloading finished")
+        return kills_api.Reload(stamp, finished=finished)
+    return None
 
 
 def _reload_check(timeout: float, read: JournalReader) -> kills_api.ReloadVisibility:
@@ -67,14 +85,13 @@ def _translate(output: str) -> kills_api.NoticeHistory:
         The unit's notices, the reloads, and where a full read was cut.
     """
     lines = output.splitlines()
-    messages = [found for line in lines if (found := _journal_record(line))]
+    records = [record for line in lines if (record := _journal_record(line))]
     # Every other record comes from the function that logs reloads, which is
     # matched by an internal name.
     is_full = len(lines) >= journals_api.LODY_OOM_RECORDS
-    oldest = min((message.at for message in messages), default=-math.inf)
-    return kills_api.classify(
-        messages, command_api.UNITS[0], oldest if is_full else None
-    )
+    oldest = min((stamp for stamp, _, _ in records), default=-math.inf)
+    events = [event for record in records if (event := _journal_event(record))]
+    return kills_api.classify(events, command_api.UNITS[0], oldest if is_full else None)
 
 
 def kills(

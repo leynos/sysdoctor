@@ -10,25 +10,22 @@ it never substitutes another process.
 """
 
 import dataclasses
-import itertools
 import os
 import re
 import typing as typ
 from pathlib import Path
 
+import sysdoctor.lody_argv as argv_api
 import sysdoctor.procfs as procfs_api
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 RUNNER_ARGUMENT = "daemon-runner"
-WORKER_ARGUMENT = "start"
 # The scan only runs for a runner and stops at this many process entries, so a
 # pathological host cannot stall the dashboard.
 SCAN_LIMIT = 100_000
 STAT_PARENT_INDEX = 1
-# Where the managed daemon installs each release of the CLI, one directory each.
-MANAGED_PAYLOADS = (".lody", "daemon-managed", "payloads")
 # Indexes count the fields after the command name: state, ppid, ... starttime.
 STAT_START_TICKS_INDEX = 19
 
@@ -139,35 +136,6 @@ def _parent_of(stat: str) -> str | None:
     return fields[STAT_PARENT_INDEX] if len(fields) > STAT_PARENT_INDEX else None
 
 
-def _is_lody_cli(script: str) -> bool:
-    """Recognize the Lody CLI by the path it is run from.
-
-    Returns
-    -------
-    bool
-        Whether the path is the ``lody`` command, the packaged entry point, or
-        a payload that the managed daemon installed.
-    """
-    parts = Path(script).parts
-    if parts[-1:] == ("lody",) or parts[-3:] == ("lody", "dist", "index.js"):
-        return True
-    return parts[-1:] == ("index.js",) and parts[-5:-2] == MANAGED_PAYLOADS
-
-
-def _is_worker_argv(argv: list[str]) -> bool:
-    """Recognize ``node [flags] <lody> start ...``, the runner's worker launch.
-
-    Returns
-    -------
-    bool
-        Whether the Lody CLI is run with ``start``, whatever follows.
-    """
-    return any(
-        _is_lody_cli(script) and command == WORKER_ARGUMENT
-        for script, command in itertools.pairwise(argv)
-    )
-
-
 def _argv_of(raw: str) -> list[str]:
     """Split raw ``cmdline`` text into its arguments.
 
@@ -194,7 +162,7 @@ def _classify(pid: str, runner: str, proc_root: Path) -> bool | None:
     if _parent_of(stat) != runner:
         return False
     cmdline = _read_entry(proc_root / pid / "cmdline")
-    return None if cmdline is None else _is_worker_argv(_argv_of(cmdline))
+    return None if cmdline is None else argv_api.is_worker_argv(_argv_of(cmdline))
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

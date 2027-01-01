@@ -1,9 +1,9 @@
 """Decide which OOM notices stand for kills, and what the journal cannot show.
 
-``lody_journal`` reads the service manager's records into ``Message`` values,
-and ``classify`` says which are notices and which show a reload. This module is
-pure: it reads nothing, knows no journal field, and words nothing for the
-dashboard.
+``lody_journal`` turns the service manager's records into ``JournalEvent``
+values, and ``classify`` says which of them count for a unit. This module is
+pure: it reads nothing, knows no journal field or message, and words nothing
+for the dashboard.
 """
 
 import dataclasses
@@ -53,22 +53,34 @@ class NoticeHistory:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class Message:
-    """One of the service manager's messages: when, what, and about which unit."""
+class OomNotice:
+    """The service manager's note that the OOM killer struck in a unit."""
 
     at: float
-    text: str
-    unit: str = ""
+    unit: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Reload:
+    """A sign of a daemon-reload, and whether it reports that one finished."""
+
+    at: float
+    finished: bool
+
+
+type JournalEvent = OomNotice | Reload
 
 
 def classify(
-    messages: cabc.Sequence[Message], unit: str, complete_from: float | None = None
+    events: cabc.Sequence[JournalEvent],
+    unit: str,
+    complete_from: float | None = None,
 ) -> NoticeHistory:
-    """Sort the service manager's messages into OOM notices and reloads.
+    """Sort the journal's events into a unit's OOM notices and the reloads.
 
     Parameters
     ----------
-    messages : collections.abc.Sequence[Message]
+    events : collections.abc.Sequence[JournalEvent]
         What the journal read returned.
     unit : str
         The unit whose OOM notices count.
@@ -78,26 +90,23 @@ def classify(
     Returns
     -------
     NoticeHistory
-        The unit's notices, the reloads that finished, and whether any message
+        The unit's notices, the reloads that finished, and whether any event
         shows a reload.
 
     Examples
     --------
-    >>> classify([Message(5.0, "Reloading finished in 9 ms.")], "a.service").reloads
+    >>> classify([Reload(5.0, finished=True)], "a.service").reloads
     [5.0]
     """
+    reloads = [event for event in events if isinstance(event, Reload)]
     return NoticeHistory(
         notices=[
-            message.at
-            for message in messages
-            if message.unit == unit and "killed by the OOM killer" in message.text
+            event.at
+            for event in events
+            if isinstance(event, OomNotice) and event.unit == unit
         ],
-        reloads=[
-            message.at
-            for message in messages
-            if message.text.startswith("Reloading finished")
-        ],
-        shows_reloads=any(message.text.startswith("Reloading") for message in messages),
+        reloads=[reload.at for reload in reloads if reload.finished],
+        shows_reloads=bool(reloads),
         complete_from=complete_from,
     )
 
