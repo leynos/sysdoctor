@@ -11,6 +11,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import sysdoctor.command as command_api
+import sysdoctor.host as host_api
 import sysdoctor.timers as timers_api
 
 RAN = "Fri 2027-01-01 03:00:05 UTC"
@@ -101,6 +102,29 @@ def test_absent_units_are_not_installed(monkeypatch: pytest.MonkeyPatch) -> None
     }
     assert set(_rows(units).values()) == {"Not installed"}, "absence is explicit"
     assert not calls, "there is nothing to read"
+
+
+def test_the_user_manager_is_asked_for_the_units_the_rows_need(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real unit probe's reply reaches both rows."""
+    _journal(monkeypatch, "removed 1 directories, about 1 bytes; kept 0")
+    installed = _units(STEMS[0]) | _units(STEMS[1])
+
+    def manager(argv: list[str], _timeout: float) -> tuple[int, str]:
+        """Answer ``systemctl show`` with a block for each requested unit."""
+        blocks = []
+        for name in argv:
+            if name in installed:
+                lines = [f"{key}={value}" for key, value in installed[name].items()]
+                blocks.append("\n".join([f"Id={name}", *lines]))
+        return 0, "\n\n".join(blocks)
+
+    monkeypatch.setattr(command_api, "command", manager)
+    rows = _rows(host_api.services(3))
+    assert all(row.startswith("Healthy (oneshot idle); ") for row in rows.values()), (
+        f"both service and timer pairs must be requested: {rows}"
+    )
 
 
 def test_a_failed_manager_probe_is_not_called_absent() -> None:
