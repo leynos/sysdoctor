@@ -127,6 +127,31 @@ def test_no_run_since_boot_is_not_called_healthy(
     row = _rows(units)["uv cache prune"]
     assert row.startswith("No run since the user manager started; "), row
     assert "last timer trigger Fri 2027-01-01 03:00:00 UTC" in row, row
+    assert "no recorded result" in row, row
+    assert "result=success" not in row, "a default result is not a run's result"
+    assert "exit=0" not in row, "nor is a default exit status"
+
+
+@pytest.mark.parametrize(
+    ("timer", "warning"),
+    [
+        pytest.param(
+            {"ActiveState": "inactive"}, "WARNING: timer inactive;", id="inactive"
+        ),
+        pytest.param(
+            {"UnitFileState": "disabled"},
+            "WARNING: timer autostart disabled;",
+            id="disabled",
+        ),
+    ],
+)
+def test_a_loaded_timer_that_will_not_fire_is_a_warning(
+    monkeypatch: pytest.MonkeyPatch, timer: dict[str, str], warning: str
+) -> None:
+    """A successful last run does not help if there will be no next one."""
+    _journal(monkeypatch, "removed 1 directories, about 1 bytes; kept 0")
+    row = _rows(_units("uv-cache-prune", timer=timer))["uv cache prune"]
+    assert row.startswith(warning), row
 
 
 @pytest.mark.parametrize(

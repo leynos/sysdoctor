@@ -174,9 +174,13 @@ def timer_health(units: dict[str, dict[str, str]], stem: str) -> str:
         headline = "No run since the user manager started"
     else:
         headline = "Healthy (oneshot idle)"
+    detail = _cleanup_detail(service, running=running)
+    ran = running or service.get("ExecMainExitTimestamp")
+    if not ran and service.get("Result") == "success":
+        detail = "no recorded result"
     return (
         f"{headline}; timer {timer.get('ActiveState', '?')}/"
-        f"{timer.get('SubState', '?')}; {_cleanup_detail(service, running=running)}; "
+        f"{timer.get('SubState', '?')}; {detail}; "
         f"last timer trigger {timer.get('LastTriggerUSec') or 'never'}"
     )
 
