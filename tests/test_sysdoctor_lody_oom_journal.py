@@ -274,3 +274,20 @@ def test_the_property_catches_a_filter_that_keeps_echoes() -> None:
     """Plant the fault the filter exists to prevent."""
     with pytest.raises(AssertionError, match="genuine only"):
         _check_only_unexplained_notices_remain(lambda notices, _reloads: notices)
+
+
+def test_classifying_takes_only_this_units_notices_and_finished_reloads() -> None:
+    """Plain messages are sorted with no journal record in sight."""
+    notice = "x: A process of this unit has been killed by the OOM killer."
+    found = kills_api.classify(
+        [
+            kills_api.Message(1.0, notice, "a.service"),
+            kills_api.Message(2.0, notice, "b.service"),
+            kills_api.Message(3.0, "Reloading."),
+        ],
+        "a.service",
+        complete_from=0.5,
+    )
+    assert found == kills_api.NoticeHistory(
+        notices=[1.0], reloads=[], shows_reloads=True, complete_from=0.5
+    ), found

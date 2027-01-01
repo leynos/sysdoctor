@@ -138,9 +138,11 @@ modules split by what they may touch:
   `UnrecognizedExit`.
 - `lody_restarts.py` holds the rules over them: `find_restarts`, `read_from`,
   `coverage`, `shown`, `infers_first_worker` and `attribute`. `lody_kills.py`
-  says which journal notices are kills (`needs_reload_check`, `weigh_journal`,
-  `notices_no_reload_explains`) and names any `JournalGap`. Neither reads a
-  file, a clock or a log format. Test them with typed values and explicit times.
+  says which journal messages are OOM notices or reloads (`classify`, on plain
+  times, texts and unit names), which notices are kills (`needs_reload_check`,
+  `weigh_journal`, `notices_no_reload_explains`) and names any `JournalGap`.
+  Neither reads a file, a clock or a log format. Test them with typed values
+  and explicit times.
 - `lody_log_lines.py` is the only module that knows Lody's line forms.
   `read_events` turns log lines into those events. It makes no judgement about
   repeats: `lody_restarts` counts a retry once while the same cause and delay
@@ -149,7 +151,8 @@ modules split by what they may touch:
   decodes them as bounded lines. `lody_restart_scan.py` keeps the restart lines
   within byte, line and time caps, on the clock it is given; the time cap
   covers the listing too.
-- `lody_journal.py` makes the journal reads through an injected `JournalReader`.
+- `lody_journal.py` makes the journal reads through an injected `JournalReader`,
+  and alone knows the journal's field names.
 - `lody_instance.py` observes, each step taking only the port it reads. Its
   `Sources` holds the ports and its `Moment` the time; tests pass these rather
   than patching the clock or the home directory. `Instance` holds values and

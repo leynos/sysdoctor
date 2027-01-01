@@ -22,13 +22,13 @@ if typ.TYPE_CHECKING:
 type JournalReader = cabc.Callable[[list[str], float], str | None]
 
 
-def _journal_record(line: str) -> tuple[float, str, str] | None:
+def _journal_record(line: str) -> kills_api.Message | None:
     """Read one JSON journal record's time, message and unit.
 
     Returns
     -------
-    tuple[float, str, str] | None
-        Epoch seconds, message and unit, or ``None`` for an unusable record.
+    sysdoctor.lody_kills.Message | None
+        The record's message, or ``None`` for an unusable record.
     """
     try:
         record = json.loads(line)
@@ -37,7 +37,9 @@ def _journal_record(line: str) -> tuple[float, str, str] | None:
         unit = record.get("USER_UNIT", "")
     except ValueError, KeyError, TypeError:
         return None
-    return (stamp, message, unit) if isinstance(message, str) else None
+    if not isinstance(message, str):
+        return None
+    return kills_api.Message(stamp, message, unit)
 
 
 def _reload_check(timeout: float, read: JournalReader) -> kills_api.ReloadVisibility:
@@ -65,24 +67,13 @@ def _translate(output: str) -> kills_api.NoticeHistory:
         The unit's notices, the reloads, and where a full read was cut.
     """
     lines = output.splitlines()
-    records = [record for line in lines if (record := _journal_record(line))]
+    messages = [found for line in lines if (found := _journal_record(line))]
     # Every other record comes from the function that logs reloads, which is
     # matched by an internal name.
     is_full = len(lines) >= journals_api.LODY_OOM_RECORDS
-    oldest = min((stamp for stamp, _, _ in records), default=-math.inf)
-    return kills_api.NoticeHistory(
-        notices=[
-            stamp
-            for stamp, message, unit in records
-            if unit == command_api.UNITS[0] and "killed by the OOM killer" in message
-        ],
-        reloads=[
-            stamp
-            for stamp, message, _ in records
-            if message.startswith("Reloading finished")
-        ],
-        shows_reloads=any(message.startswith("Reloading") for _, message, _ in records),
-        complete_from=oldest if is_full else None,
+    oldest = min((message.at for message in messages), default=-math.inf)
+    return kills_api.classify(
+        messages, command_api.UNITS[0], oldest if is_full else None
     )
 
 

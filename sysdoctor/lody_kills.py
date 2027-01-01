@@ -1,7 +1,9 @@
 """Decide which OOM notices stand for kills, and what the journal cannot show.
 
-``lody_journal`` reads the service manager's records into a ``NoticeHistory``.
-This module is pure: it reads nothing, and words nothing for the dashboard.
+``lody_journal`` reads the service manager's records into ``Message`` values,
+and ``classify`` says which are notices and which show a reload. This module is
+pure: it reads nothing, knows no journal field, and words nothing for the
+dashboard.
 """
 
 import dataclasses
@@ -48,6 +50,56 @@ class NoticeHistory:
     reloads: cabc.Sequence[float] = ()
     shows_reloads: bool = False
     complete_from: float | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Message:
+    """One of the service manager's messages: when, what, and about which unit."""
+
+    at: float
+    text: str
+    unit: str = ""
+
+
+def classify(
+    messages: cabc.Sequence[Message], unit: str, complete_from: float | None = None
+) -> NoticeHistory:
+    """Sort the service manager's messages into OOM notices and reloads.
+
+    Parameters
+    ----------
+    messages : collections.abc.Sequence[Message]
+        What the journal read returned.
+    unit : str
+        The unit whose OOM notices count.
+    complete_from : float | None
+        Where the history begins when older records may have been left out.
+
+    Returns
+    -------
+    NoticeHistory
+        The unit's notices, the reloads that finished, and whether any message
+        shows a reload.
+
+    Examples
+    --------
+    >>> classify([Message(5.0, "Reloading finished in 9 ms.")], "a.service").reloads
+    [5.0]
+    """
+    return NoticeHistory(
+        notices=[
+            message.at
+            for message in messages
+            if message.unit == unit and "killed by the OOM killer" in message.text
+        ],
+        reloads=[
+            message.at
+            for message in messages
+            if message.text.startswith("Reloading finished")
+        ],
+        shows_reloads=any(message.text.startswith("Reloading") for message in messages),
+        complete_from=complete_from,
+    )
 
 
 def needs_reload_check(history: NoticeHistory) -> bool:
