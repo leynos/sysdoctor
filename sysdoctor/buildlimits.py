@@ -4,7 +4,10 @@ Only the companion command imports this module. Missing observations remain
 unknown, and lifetime snapshots are never presented as window deltas.
 """
 
+import dataclasses
 import math
+
+import sysdoctor.buildlimits_admission as admission_api
 
 
 def _mapping(value: object) -> dict[str, object]:
@@ -103,6 +106,23 @@ def _counts(value: object) -> str:
     return rendered or "none"
 
 
+def _admission_fields(data: dict[str, object]) -> dict[str, object]:
+    """Present whichever admission facts the document supports as fields.
+
+    Returns
+    -------
+    dict[str, object]
+        The producer's fields, the derived counts, or nothing.
+    """
+    match admission_api.read_admission(data):
+        case admission_api.Reported(value):
+            return _mapping(value)
+        case admission_api.Derived() as counts:
+            return dataclasses.asdict(counts)
+        case admission_api.Unavailable():
+            return {}
+
+
 def _admission(live: dict[str, object]) -> str:
     """Keep supervisor health distinct from usable admission readiness.
 
@@ -114,7 +134,7 @@ def _admission(live: dict[str, object]) -> str:
     if live.get("status") != "ok":
         return f"Unavailable: {_text(live.get('error'))}"
     data = _mapping(live.get("data"))
-    state = _mapping(data.get("admission"))
+    state = _admission_fields(data)
     healthy = data.get("healthy")
     health = (
         "Healthy"

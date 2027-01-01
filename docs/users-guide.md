@@ -110,6 +110,20 @@ state, and recent metrics. A healthy but saturated pool can be ready while
 requests queue. Cached metrics can be stale or unavailable independently of
 live status.
 
+Since commit `71146489`, `buildlimits` reports an `admission` object, with the
+readiness state, its reason, and the running, draining, server-drain and queued
+counts. `buildlimits` has published no release to map that commit to, and its
+version number does not tell the two shapes apart, so the commit is the
+boundary; any later release will contain the object. Supervisors installed from
+earlier source report only lists of held groups and waiting requests. For
+those, the Compile admission row counts the lists from the same status reply
+and shows readiness, state and reason as unavailable: neither a healthy
+supervisor nor a full pool shows that admission can make progress. A count shows
+`n/a` when its list is missing or holds an entry that cannot be interpreted,
+and the group counts also show `n/a` when the number of listed groups differs
+from the slots held. When `admission` is present, the lists are never used in
+its place.
+
 ### Agents
 
 The Claude and Codex rows count top-level and sub-agent turns across the

@@ -2,7 +2,8 @@
 
 import json
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - bounded fixed read-only probes.
-import typing as typ
+
+from sysdoctor.buildlimits_admission import is_counter
 
 WINDOW_SECONDS = 900
 MAX_RECORDS = 10000
@@ -88,31 +89,6 @@ def probe(
         return result.returncode, None, "oversized-response"
     document = decode_document(result.stdout)
     return result.returncode, document, None if document is not None else "invalid-json"
-
-
-def is_counter(value: object) -> typ.TypeGuard[int]:
-    """Recognize non-negative integer counters without accepting boolean flags.
-
-    Parameters
-    ----------
-    value : object
-        A counter decoded from JSON.
-
-    Returns
-    -------
-    bool
-        Whether the observation is an integer counter rather than a flag.
-
-    Examples
-    --------
-    >>> is_counter(False)
-    False
-    >>> is_counter(0)
-    True
-    """
-    if isinstance(value, bool):
-        return False
-    return isinstance(value, int) and value >= 0
 
 
 def _valid_live(data: dict[str, object] | None) -> bool:
