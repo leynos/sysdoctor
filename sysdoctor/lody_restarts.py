@@ -83,6 +83,21 @@ def _exit_cause(code: str) -> str:
     return f"exit code {code}" if code.isdigit() else code
 
 
+def _reported_cause(line: str) -> str | None:
+    """Read why the runner says its worker went.
+
+    Returns
+    -------
+    str | None
+        The cause, or ``None`` for a line that reports no exit.
+    """
+    if REMOTE.match(line):
+        return REMOTE_RESTART
+    if not (crash := CRASH.match(line)):
+        return None
+    return V8_EXHAUSTED if crash[1] is None else _exit_cause(crash[1])
+
+
 def _stamped_lines(text: str) -> list[tuple[float, str]]:
     """Date each distinct line, oldest first.
 
@@ -129,44 +144,45 @@ class _History:
 
     ``launched`` is the daemon's start until its first worker has been seen,
     and ``is_launching`` is set between the runner's own first line and that
-    worker's. ``announced`` is the cause of a requested restart that no worker
-    has followed, and ``is_crashed`` is set once a crash has been counted.
+    worker's. ``is_heap_announced`` is set while the worker that announced a
+    heap restart has not gone, and ``is_counted`` once the runner has reported
+    an exit whose replacement has not started yet.
     """
 
     launched: float | None = None
     is_launching: bool = False
-    announced: str = ""
-    is_crashed: bool = False
+    is_heap_announced: bool = False
+    is_counted: bool = False
     found: list[Restart] = dataclasses.field(default_factory=list)
 
     def read(self, stamp: float, line: str) -> None:
         """Take one line into account."""
-        if crash := CRASH.match(line):
-            code = crash[1]
-            cause = V8_EXHAUSTED if code is None else _exit_cause(code)
-            self.found.append(Restart(stamp, self.announced or cause))
-            self.announced, self.is_crashed = "", True
-            self.is_launching = False
-        elif PLANNED.match(line):
-            self.announced = HEAP_BUDGET
-        elif REMOTE.match(line):
-            self.announced = REMOTE_RESTART
+        if PLANNED.match(line):
+            self.is_heap_announced = True
         elif LAUNCHED.match(line):
-            self.is_launching, self.announced, self.is_crashed = True, "", False
+            self.is_launching, self.is_heap_announced = True, False
+            self.is_counted = False
         elif STARTED.match(line):
             self._start(stamp)
+        elif cause := _reported_cause(line):
+            # The runner writes these once the old worker has gone.
+            if self.is_heap_announced:
+                cause = HEAP_BUDGET
+            self.found.append(Restart(stamp, cause))
+            self.is_counted = True
+            self.is_heap_announced = self.is_launching = False
 
     def _start(self, stamp: float) -> None:
         """Count a worker start that is neither counted nor the daemon's own."""
         age = None if self.launched is None else stamp - self.launched
         is_first = age is not None and 0 <= age <= LAUNCH_SECONDS
-        if not (self.is_crashed or self.announced or self.is_launching or is_first):
+        if self.is_heap_announced:
+            self.found.append(Restart(stamp, HEAP_BUDGET))
+        elif not (self.is_counted or self.is_launching or is_first):
             self.found.append(Restart(stamp, UNKNOWN))
-        elif self.announced:
-            self.found.append(Restart(stamp, self.announced))
         if age is not None and age >= 0:
             self.launched = None
-        self.announced, self.is_crashed, self.is_launching = "", False, False
+        self.is_heap_announced = self.is_counted = self.is_launching = False
 
 
 def parse_restarts(
@@ -174,11 +190,12 @@ def parse_restarts(
 ) -> list[Restart]:
     """Find the restarts that Lody's log lines record.
 
-    A crash or a requested restart and the worker start that follows it are one
-    restart, dated by the crash or, without one, by the start. A request that
-    no new worker has followed yet is not a restart. A worker start that
-    nothing explains is one too, with an unknown cause, unless it is the first
-    after the daemon's own start.
+    An exit that the runner reports, a crash or a remote restart request, is
+    one restart, dated by that line whether or not a new worker has started,
+    and the start that follows it adds nothing. A heap restart that the worker
+    announced is one with the exit or the start that follows, and is not a
+    restart until then. A worker start that nothing explains is one too, with
+    an unknown cause, unless it is the first after the daemon's own start.
 
     Parameters
     ----------

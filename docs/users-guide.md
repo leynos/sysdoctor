@@ -221,8 +221,10 @@ its runner has none because it is between restarts or has given up.
 two candidates.
 
 Every worker start after the daemon's first counts as a restart, once, whether
-or not a crash or a request explains it. The line forms are those of Lody
-0.122.0.
+or not a crash or a request explains it. A restart is dated by the crash; a
+crash whose replacement has not started yet already counts. The same holds for
+a remote restart, so a crash of its replacement is a second restart. The line
+forms are those of Lody 0.122.0.
 
 A cause is one of:
 
@@ -258,8 +260,9 @@ come from `~/.lody/logs`: every log written today is read in full, however
 large, up to 256 MiB and 10 seconds. `at least` means that a log could not be
 read or that one of those limits was reached; the times listed are then the
 latest of those seen, and newer restarts may be missing.
-`restarts today unavailable` means that none could be read, that the log
-directory is missing, or that a daemon started today has written no log.
+`restarts today unavailable` means that no log written today could be read, for
+example because the log directory is missing or nothing has been written since
+midnight.
 
 In `--json`, `lody.daemon_started` is the daemon start that the row shows. It
 and `lody.worker.started` are ISO 8601 times. `lody.oom_journal_gap` is `null`

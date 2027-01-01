@@ -82,9 +82,8 @@ def _with_restarts(
 ) -> Instance:
     """Add today's restarts and their causes to an observation.
 
-    A missing log directory shows nothing. A directory with no recent log
-    shows that nothing restarted only for a daemon that started before today:
-    one that started today would have written its launch there.
+    Without a log written today there is nothing to count from, however long
+    the daemon has run: a missing, empty or silent directory shows nothing.
 
     Returns
     -------
@@ -94,12 +93,9 @@ def _with_restarts(
     """
     since = _midnight(time.time())
     logs = scan_api.restart_lines(since - ANNOUNCE_SECONDS)
-    launched = instance.daemon_started
-    is_older = launched is not None and launched < since
-    is_quiet_proof = is_older and not logs.failed
-    if not (logs.read or is_quiet_proof):
+    if logs.newest < since:
         return dataclasses.replace(instance, restarts=None)
-    found = restarts_api.parse_restarts(logs.text, since, launched)
+    found = restarts_api.parse_restarts(logs.text, since, instance.daemon_started)
     kills, gap = journal_api.kills(timeout) if found else ([], "")
     evidence = restarts_api.OomEvidence(tuple(kills), rose_during)
     return dataclasses.replace(

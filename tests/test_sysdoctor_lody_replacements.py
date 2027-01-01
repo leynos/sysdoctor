@@ -5,6 +5,7 @@ under ``[daemon-runner]`` and each worker's first line under ``[start]``.
 """
 
 import itertools
+import os
 import shutil
 import typing as typ
 
@@ -16,6 +17,7 @@ from test_sysdoctor_lody_instance import (
     _journal,
     _line,
     _logs,
+    _observe,
     _tree,
     _utc,
     fixed_clock,
@@ -104,6 +106,7 @@ EPISODES = {
     "heap": (HEAP, WORKER),
     "heap-reported": (HEAP, *_retry(CRASHED), WORKER),
     "remote": (REMOTE, WORKER),
+    "remote-then-crash": (REMOTE, *_retry(CRASHED), WORKER),
     "v8": (*_retry(EXHAUSTED), WORKER),
     "bare": (WORKER,),
 }
@@ -119,8 +122,10 @@ def test_the_count_is_one_per_replacement(episodes: list[str]) -> None:
     retried = sum(
         pair == ("no-worker", "bare") for pair in itertools.pairwise(episodes)
     )
+    # A worker asked for a replacement, and the replacement then crashed.
+    further = episodes.count("remote-then-crash")
     counted = len(_causes(LAUNCHED, WORKER, *messages))
-    assert counted == len(episodes) - retried, episodes
+    assert counted == len(episodes) + further - retried, episodes
 
 
 def test_a_replaced_worker_did_not_start_with_the_daemon(
@@ -147,26 +152,32 @@ def test_a_replaced_worker_did_not_start_with_the_daemon(
     [
         pytest.param((OLDER, "none", "unavailable"), id="no-directory"),
         pytest.param((TODAY, "empty", "unavailable"), id="launched-today"),
-        pytest.param((OLDER, "empty", "0 restarts"), id="quiet-since-sunday"),
+        pytest.param((OLDER, "empty", "unavailable"), id="quiet-since-sunday"),
+        pytest.param((OLDER, "yesterdays", "unavailable"), id="only-yesterdays-log"),
     ],
 )
-def test_no_log_for_today_proves_only_what_the_daemons_age_allows(
+def test_no_log_for_today_leaves_the_restarts_unavailable(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: tuple[str, str, str]
 ) -> None:
-    """A launch today would have been logged; a missing directory says nothing."""
+    """Without a log for today there is nothing to count from."""
     started, directory, phrase = case
     _logs(monkeypatch, tmp_path)
-    (tmp_path / ".lody" / "logs" / "2026-12-08.log").unlink()
+    log = tmp_path / ".lody" / "logs" / "2026-12-08.log"
+    if directory == "yesterdays":
+        # Written a minute before midnight: read for announcements only.
+        os.utime(log, (_utc(7, 22, 59), _utc(7, 22, 59)))
+    else:
+        log.unlink()
     if directory == "none":
         shutil.rmtree(tmp_path / ".lody")
     _journal(monkeypatch)
     unit = UNIT | {"ExecMainStartTimestamp": started}
     observed = instance_api.observe(unit, 3, None, _tree(tmp_path))
     row = instance_api.render(observed)
-    assert (f"restarts today {phrase}" in row) or (f"({phrase} today)" in row), row
+    assert f"restarts today {phrase}" in row, row
     worker = instance_api.as_json(observed)["worker"]
-    assert worker["restarts_complete"] is (phrase == "0 restarts"), "JSON agrees"
-    assert (worker["restarts"] is None) is (phrase == "unavailable"), "and no list"
+    assert worker["restarts"] is None, "JSON has no list either"
+    assert worker["restarts_complete"] is False, "and does not call it complete"
 
 
 def test_a_directly_launched_first_worker_is_not_a_restart(
@@ -181,3 +192,50 @@ def test_a_directly_launched_first_worker_is_not_a_restart(
         instance_api.observe(unit, 3, None, _tree(tmp_path, morning + 1))
     )
     assert "worker started with the daemon (0 restarts today)" in row, row
+
+
+def _restarts_after(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    lines: tuple[tuple[float, str], ...],
+    *kills: float,
+) -> str:
+    """Render the row for these dated lines and journalled kills."""
+    _logs(monkeypatch, tmp_path, *itertools.starmap(_line, lines))
+    _journal(monkeypatch, *kills)
+    return instance_api.render(_observe(_tree(tmp_path)))
+
+
+def test_a_crash_after_a_remote_restart_is_its_own_restart(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The replacement was already running, so its kill is a second event."""
+    asked, crash = _utc(8, 12, 0), _utc(8, 12, 5)
+    lines = ((asked, REMOTE), (crash, _retry(CRASHED)[0]), (crash + 2, WORKER))
+    row = _restarts_after(monkeypatch, tmp_path, lines, crash - 1)
+    assert "(2 restarts today: 13:00 remote restart, 13:05 OOM kill)" in row, row
+
+
+@pytest.mark.parametrize(
+    ("crash", "count"),
+    [
+        pytest.param(_utc(7, 22, 59, 59), "(0 restarts today)", id="before-midnight"),
+        pytest.param(_utc(7, 23, 0, 1), "(1 restart today: 00:00 ", id="after-it"),
+    ],
+)
+def test_a_restart_belongs_to_the_day_of_its_crash(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, crash: float, count: str
+) -> None:
+    """A replacement after midnight does not move the crash to the new day."""
+    lines = ((crash, _retry(CRASHED)[0]), (_utc(7, 23, 0, 30), WORKER))
+    row = _restarts_after(monkeypatch, tmp_path, lines)
+    assert count in row, row
+
+
+def test_a_retry_still_waiting_already_counts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The crash is the event, whether or not a replacement has started."""
+    lines = ((_utc(8, 12, 0), _retry(CRASHED)[0]),)
+    row = _restarts_after(monkeypatch, tmp_path, lines)
+    assert "(1 restart today: 13:00 exit code 1)" in row, row

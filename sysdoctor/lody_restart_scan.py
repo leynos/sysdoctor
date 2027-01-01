@@ -8,6 +8,7 @@ it holds little memory. It stops at a byte cap or a time cap, and says so.
 
 import dataclasses
 import gzip
+import math
 import time
 import typing as typ
 from pathlib import Path
@@ -41,6 +42,7 @@ class RestartLines:
     read: int = 0
     failed: int = 0
     truncated: bool = False
+    newest: float = -math.inf
 
 
 @dataclasses.dataclass(slots=True)
@@ -143,7 +145,7 @@ def restart_lines(since: float) -> RestartLines:
         return RestartLines("", failed=1)
     found = activity_api.scan_logs(since)
     scan = _Pass(BYTE_CAP, time.monotonic() + TIME_CAP_SECONDS)
-    read, failed = 0, found.unreadable
+    read, failed, newest = 0, found.unreadable, -math.inf
     for path in sorted(found.paths, key=_modified, reverse=True):
         if scan.is_spent:
             break
@@ -153,4 +155,5 @@ def restart_lines(since: float) -> RestartLines:
             failed += 1
             continue
         read += 1
-    return RestartLines("\n".join(scan.kept), read, failed, scan.is_spent)
+        newest = max(newest, _modified(path))
+    return RestartLines("\n".join(scan.kept), read, failed, scan.is_spent, newest)

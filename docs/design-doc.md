@@ -224,15 +224,16 @@ earlier content was not scanned.
 object from one observation. The daemon's start is read once, from the unit's
 own property, and `lody_journal` reads the OOM journal. A kill at the exit of
 an announced heap restart is named with it. `lody_restarts` is pure: it counts
-each worker start after the daemon's first as one restart, taking the cause
-from the runner's crash and restart-request lines or the worker's heap-budget
-announcement, and naming it `unknown` otherwise. The runner logs a retry again
-when its delay runs out, and that repeat is not read. A missing log directory,
-or no recent log from a daemon started today, leaves the restarts unknown; for
-an older daemon a directory with no recent log shows that none happened. It
-also attributes OOM kills from the unit journal and the rise of `memory.events`
-`oom_kill` across the dashboard's sample window. Only lines led by the writing
-component count, so quoted text in other log messages is not an event.
+each exit that the runner reports, and each worker start that nothing explains,
+as one restart. A restart is dated by the crash; a crash whose replacement has
+not started yet already counts. A remote restart is dated the same way, at its
+own line, because the runner writes it after the old worker has gone. The
+worker's heap-budget announcement is one with the exit that follows it. The
+runner logs a retry again when its delay runs out, and that repeat is not read.
+Without a log written today the restarts are unknown. It also attributes OOM
+kills from the unit journal and the rise of `memory.events` `oom_kill` across
+the dashboard's sample window. Only lines led by the writing component count,
+so quoted text in other log messages is not an event.
 
 The journal evidence is the user manager's own notice that the kernel's OOM
 killer took a process of the unit. The manager writes that notice again as each
