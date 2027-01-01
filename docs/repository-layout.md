@@ -36,11 +36,11 @@ and `sysdoctor-cargo-cache` commands.
 - `lody.py`, `lody_worker.py`, `lody_logs.py`, and `lody_archive.py` measure the
   Lody daemon's memory, resolve its worker under the supervisor, and read its
   logs, including the tail of rotated archives.
-- `lody_instance.py`, `lody_restart_scan.py`, `lody_log_lines.py` and
-  `lody_journal.py` observe the daemon's and worker's starts, the day's log
-  events and the journal's OOM evidence; `lody_events.py`, `lody_kills.py` and
-  `lody_restarts.py` hold the events and the rules that count and explain
-  restarts, and `lody_report.py` renders the row and JSON.
+- `lody_instance.py`, `lody_restart_files.py`, `lody_restart_scan.py`,
+  `lody_log_lines.py` and `lody_journal.py` observe the daemon's and worker's
+  starts, the day's log events and the journal's OOM evidence; `lody_events.py`,
+  `lody_kills.py` and `lody_restarts.py` hold the events and the rules that
+  count and explain restarts, and `lody_report.py` renders the row and JSON.
 
 ## Companion contracts
 

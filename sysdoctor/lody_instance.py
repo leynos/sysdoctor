@@ -16,6 +16,7 @@ import sysdoctor.activity as activity_api
 import sysdoctor.lody_journal as journal_api
 import sysdoctor.lody_kills as kills_api
 import sysdoctor.lody_log_lines as lines_api
+import sysdoctor.lody_restart_files as files_api
 import sysdoctor.lody_restart_scan as scan_api
 import sysdoctor.lody_restarts as restarts_api
 import sysdoctor.lody_worker as worker_api
@@ -73,7 +74,7 @@ class Sources:
     """
 
     proc_root: Path = Path("/proc")
-    logs: Path = dataclasses.field(default_factory=scan_api.log_directory)
+    logs: Path = dataclasses.field(default_factory=files_api.log_directory)
     journal: journal_api.JournalReader = activity_api.journal_output
     ticks: int = worker_api.CLOCK_TICKS
     clock: cabc.Callable[[], float] = time.time

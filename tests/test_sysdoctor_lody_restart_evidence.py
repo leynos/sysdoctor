@@ -7,6 +7,9 @@ streams the whole of it and stops only at its own caps.
 """
 
 import gzip
+import itertools
+import math
+import os
 import typing as typ
 
 import pytest
@@ -26,6 +29,7 @@ from test_sysdoctor_lody_instance import (
 import sysdoctor.activity as activity_api
 import sysdoctor.lody_instance as instance_api
 import sysdoctor.lody_report as report_api
+import sysdoctor.lody_restart_files as files_api
 import sysdoctor.lody_restart_scan as scan_api
 
 if typ.TYPE_CHECKING:
@@ -150,8 +154,12 @@ NOTHING_KEPT = "(no restart seen today; Lody logs only partly read)"
     [
         # The crash is read before the bytes run out.
         (("BYTE_CAP", 200), "(at least 1 restart today: "),
-        (("TIME_CAP_SECONDS", -1.0), NOTHING_KEPT),
-        (("KEPT_CAP", 0), NOTHING_KEPT),
+        # Passed before the logs were listed, so nothing of today was read.
+        (("TIME_CAP_SECONDS", -1.0), "restarts today unavailable"),
+        # The first read is over the cap, so the log is opened and gives nothing.
+        (("BYTE_CAP", 0), NOTHING_KEPT),
+        # Spent before any log was opened.
+        (("KEPT_CAP", 0), "restarts today unavailable"),
     ],
 )
 def test_a_cap_that_is_hit_says_the_logs_were_partly_read(
@@ -178,8 +186,8 @@ def test_nul_runs_and_long_lines_do_not_hide_a_crash(
 ) -> None:
     """A torn write's NUL bytes are dropped, however long the run."""
     crash = _line(_utc(8, 9, 0), CRASH.format("1"))
-    data = b"y" * (3 * scan_api.LINE_CAP) + b"\n"
-    data += b"\0" * (2 * scan_api.LINE_CAP) + crash.encode()
+    data = b"y" * (3 * files_api.LINE_CAP) + b"\n"
+    data += b"\0" * (2 * files_api.LINE_CAP) + crash.encode()
     _write(monkeypatch, tmp_path, "2026-12-08.log", data)
     row = report_api.render(_observe(_tree(tmp_path)))
     assert "(1 restart today: 10:00 exit code 1)" in row, row
@@ -188,7 +196,8 @@ def test_nul_runs_and_long_lines_do_not_hide_a_crash(
 def test_the_time_cap_is_measured_on_the_clock_given(tmp_path: Path) -> None:
     """A clock past the deadline stops the pass, whatever the real one says."""
     _logs(tmp_path, _line(_utc(8, 9, 0), CRASH.format("1")))
-    readings = iter([0.0, scan_api.TIME_CAP_SECONDS + 1])
+    # The listing and the file boundary are in time; the first read is late.
+    readings = iter([0.0, 0.0, 0.0, scan_api.TIME_CAP_SECONDS + 1])
     logs = tmp_path / ".lody" / "logs"
     found = scan_api.restart_lines(0.0, logs, lambda: next(readings))
     assert (found.truncated, found.text) == (True, ""), found
@@ -203,3 +212,36 @@ def test_a_truncated_archive_still_gives_what_was_read(
     _write(monkeypatch, tmp_path, "2026-12-08.log.gz", data)
     row = report_api.render(_observe(_tree(tmp_path)))
     assert "(at least 1 restart today: 10:00 exit code 1)" in row, row
+
+
+def test_a_deadline_that_passes_while_listing_reads_no_log(tmp_path: Path) -> None:
+    """The time cap starts before the logs are found, not at the first read."""
+    _logs(tmp_path, _line(_utc(8, 9, 0), CRASH.format("1")))
+    readings = itertools.chain([0.0], itertools.repeat(scan_api.TIME_CAP_SECONDS + 1))
+    logs = tmp_path / ".lody" / "logs"
+    found = scan_api.restart_lines(0.0, logs, lambda: next(readings))
+    assert (found.truncated, found.read, found.newest) == (True, 0, -math.inf), found
+
+
+def test_an_empty_log_left_unread_still_marks_the_pass_cut(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A cap is checked at each file, whether or not the file holds anything."""
+    _logs(tmp_path, _line(_utc(8, 9, 0), CRASH.format("1")))
+    older = tmp_path / ".lody" / "logs" / "2026-12-07.log"
+    older.write_bytes(b"")
+    os.utime(older, (NOW - 86400, NOW - 86400))
+    monkeypatch.setattr(scan_api, "KEPT_CAP", 1)
+    found = scan_api.restart_lines(0.0, tmp_path / ".lody" / "logs")
+    assert (found.truncated, found.read) == (True, 1), found
+
+
+def test_a_listing_cut_at_its_cap_says_the_logs_were_partly_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Entries past the cap are not looked at, so the count is a lower bound."""
+    _logs(tmp_path, _line(_utc(8, 9, 0), CRASH.format("1")))
+    (tmp_path / ".lody" / "logs" / "2026-12-07.log").write_bytes(b"")
+    monkeypatch.setattr(files_api, "CANDIDATE_CAP", 1)
+    found = scan_api.restart_lines(0.0, tmp_path / ".lody" / "logs")
+    assert (found.truncated, found.read) == (True, 1), found

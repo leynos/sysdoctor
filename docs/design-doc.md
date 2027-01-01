@@ -288,11 +288,12 @@ reloads and re-executions, so a boot without either has no such line: repeated
 real kills there read as `cannot tell`. A rise in the cgroup counter still
 names a kill.
 
-`lody_restart_scan` reads the logs for that parser in its own pass. The shared
-8 MiB budget keeps only a log's newest part, which on a busy host hid the
-morning's restarts. The pass streams every log written today line by line,
-keeps only the matching lines, and stops at 256 MiB or 10 seconds, reading the
-newest files first.
+`lody_restart_scan` reads the logs for that parser in its own pass, over the
+files that `lody_restart_files` finds and decodes. The shared 8 MiB budget
+keeps only a log's newest part, which on a busy host hid the morning's
+restarts. The pass streams every log written today line by line, keeps only the
+matching lines, and stops at 256 MiB or 10 seconds, reading the newest files
+first.
 
 ### 6.2. Agent turns
 

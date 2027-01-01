@@ -260,9 +260,11 @@ rename, a single message that repeats an older kill can read as a new one. The
 manager repeats its OOM message after every daemon-reload, so a message within
 a second after a reload is ignored, as is a real kill in that second. Restarts
 come from `~/.lody/logs`: every log written today is read in full, however
-large, up to 256 MiB, 10 seconds and 50,000 restart lines. `at least` means
-that a log could not be read or that one of those limits was reached; the times
-listed are then the latest of those seen, and newer restarts may be missing.
+large, up to 256 MiB, 10 seconds, 50,000 restart lines and 10,000 entries in
+the directory. The 10 seconds include listing it; if they pass before any log
+is read, the restarts are unavailable. `at least` means that a log could not be
+read or that one of those limits was reached; the times listed are then the
+latest of those seen, and newer restarts may be missing.
 `restarts today unavailable` means that no log written today could be read, for
 example because the log directory is missing or nothing has been written since
 midnight.

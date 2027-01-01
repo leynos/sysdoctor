@@ -6,14 +6,13 @@ to ``LINE_CAP``, however the reads divide it.
 """
 
 import itertools
-import math
 import typing as typ
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-import sysdoctor.lody_restart_scan as scan_api
+import sysdoctor.lody_restart_files as files_api
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -55,7 +54,9 @@ def _expected(data: bytes, cap: int) -> list[bytes]:
 
 
 def _check(
-    lines: cabc.Callable[[typ.IO[bytes], scan_api._Pass], cabc.Iterable[bytes]],
+    lines: cabc.Callable[
+        [typ.IO[bytes], cabc.Callable[[int], bool]], cabc.Iterable[bytes]
+    ],
 ) -> None:
     """Require ``lines`` to keep the contract for any bytes and chunk edges."""
 
@@ -65,10 +66,9 @@ def _check(
     def check(data: bytes, cap: int, sizes: list[int]) -> None:
         """Read one stream to its end under a small cap."""
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(scan_api, "LINE_CAP", cap)
-            scan = scan_api._Pass(10**9, math.inf, lambda: 0.0)
+            patch.setattr(files_api, "LINE_CAP", cap)
             stream = typ.cast("typ.IO[bytes]", _ShortReads(data, sizes))
-            found = list(lines(stream, scan))
+            found = list(lines(stream, lambda _size: True))
         assert found == _expected(data, cap), "the source lines, without NULs, cut"
 
     check()
@@ -76,11 +76,11 @@ def _check(
 
 def test_any_layout_of_bytes_yields_the_source_lines() -> None:
     """Neither NUL runs nor long lines nor chunk edges change a line's start."""
-    _check(scan_api._lines)
+    _check(files_api.read_lines)
 
 
 def _cut_before_removing_nuls(
-    stream: typ.IO[bytes], _scan: scan_api._Pass
+    stream: typ.IO[bytes], _allows: cabc.Callable[[int], bool]
 ) -> cabc.Iterator[bytes]:
     """Spend the cap on NUL bytes, which loses a line behind a torn write.
 
@@ -90,8 +90,8 @@ def _cut_before_removing_nuls(
         What is left of each line's first ``LINE_CAP`` bytes.
     """
     line, used = b"", 0
-    while chunk := stream.readline(scan_api.LINE_CAP):
-        line += chunk[: max(0, scan_api.LINE_CAP - used)].replace(b"\0", b"")
+    while chunk := stream.readline(files_api.LINE_CAP):
+        line += chunk[: max(0, files_api.LINE_CAP - used)].replace(b"\0", b"")
         used += len(chunk)
         if chunk.endswith(b"\n"):
             yield line

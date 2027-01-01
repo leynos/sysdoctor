@@ -141,8 +141,10 @@ modules split by what they may touch:
   `read_events` turns log lines into those events. It makes no judgement about
   repeats: `lody_restarts` counts a retry once while the same cause and delay
   are published with no spawn or start between.
-- `lody_restart_scan.py` streams the day's logs from the directory it is given,
-  within byte, line and time caps, on the clock it is given.
+- `lody_restart_files.py` lists the logs in the directory it is given and
+  decodes them as bounded lines. `lody_restart_scan.py` keeps the restart lines
+  within byte, line and time caps, on the clock it is given; the time cap
+  covers the listing too.
 - `lody_journal.py` makes the journal reads through an injected `JournalReader`.
 - `lody_instance.py` observes. Its `Sources` holds everything it reads from and
   its `Moment` the time; tests pass these rather than patching the clock or the
@@ -151,13 +153,9 @@ modules split by what they may touch:
 - `lody_report.py` words an `Instance` as the row and as JSON, including every
   cause, worker problem and journal gap, and probes nothing.
 
-Two helpers in `activity.py` are shared.
 `activity.journal_output(argv, timeout)` is the shared journal read, used by
 the indexing probe and the OOM reads: it returns the records, an empty string
 when nothing matched, or `None` when the probe failed.
-`activity.scan_logs(cutoff, directory)` lists the logs modified since `cutoff`
-in `directory`, which defaults to `~/.lody/logs`; the restart scan passes the
-directory from its `Sources`.
 
 `tests/features/lody_instance.feature` runs the whole command over fixtures.
 
