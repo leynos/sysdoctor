@@ -220,6 +220,10 @@ its runner has none because it is between restarts or has given up.
 `worker unknown` gives the reason why no process could be named, for example
 two candidates.
 
+Every worker start after the daemon's first counts as a restart, once, whether
+or not a crash or a request explains it. The line forms are those of Lody
+0.122.0.
+
 A cause is one of:
 
 - `OOM kill`: a crash logged from 2 seconds before to 10 seconds after the
@@ -228,6 +232,9 @@ A cause is one of:
 - `heap budget`: a restart that the worker announced to reclaim its
   WebAssembly heap;
 - `OOM kill during heap restart`: such a restart with OOM evidence at its exit;
+- `remote restart`: the worker asked the supervisor to replace it;
+- `V8 heap exhausted`: the supervisor found the worker out of JavaScript heap;
+- `unknown`: a new worker started and no line says why;
 - `exit code N` or `signal`: what the runner reported, when nothing shows an
   OOM kill.
 
@@ -251,7 +258,8 @@ come from `~/.lody/logs`: every log written today is read in full, however
 large, up to 256 MiB and 10 seconds. `at least` means that a log could not be
 read or that one of those limits was reached; the times listed are then the
 latest of those seen, and newer restarts may be missing.
-`restarts today unavailable` means that none could be read.
+`restarts today unavailable` means that none could be read, that the log
+directory is missing, or that a daemon started today has written no log.
 
 In `--json`, `lody.daemon_started` is the daemon start that the row shows. It
 and `lody.worker.started` are ISO 8601 times. `lody.oom_journal_gap` is `null`

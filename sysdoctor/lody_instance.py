@@ -19,8 +19,6 @@ import sysdoctor.lody_worker as worker_api
 import sysdoctor.procfs as procfs_api
 import sysdoctor.units as unit_api
 
-# A worker this close to the daemon's own start was launched with it.
-LAUNCH_SECONDS = 60.0
 # How long before midnight a planned restart may have been announced.
 ANNOUNCE_SECONDS = 3600.0
 # Restarts whose times the row lists; the count covers the whole day.
@@ -84,17 +82,24 @@ def _with_restarts(
 ) -> Instance:
     """Add today's restarts and their causes to an observation.
 
+    A missing log directory shows nothing. A directory with no recent log
+    shows that nothing restarted only for a daemon that started before today:
+    one that started today would have written its launch there.
+
     Returns
     -------
     Instance
-        The observation, with ``restarts`` set to ``None`` when no log could
-        be read.
+        The observation, with ``restarts`` set to ``None`` when the logs cannot
+        tell.
     """
     since = _midnight(time.time())
     logs = scan_api.restart_lines(since - ANNOUNCE_SECONDS)
-    if logs.failed and not logs.read:
+    launched = instance.daemon_started
+    is_older = launched is not None and launched < since
+    is_quiet_proof = is_older and not logs.failed
+    if not (logs.read or is_quiet_proof):
         return dataclasses.replace(instance, restarts=None)
-    found = restarts_api.parse_restarts(logs.text, since)
+    found = restarts_api.parse_restarts(logs.text, since, launched)
     kills, gap = journal_api.kills(timeout) if found else ([], "")
     evidence = restarts_api.OomEvidence(tuple(kills), rose_during)
     return dataclasses.replace(
@@ -225,7 +230,9 @@ def _is_the_first(instance: Instance, started: float, daemon: float | None) -> b
         return False
     if instance.is_partial:
         return False
-    if started - daemon > LAUNCH_SECONDS or daemon < _midnight(time.time()):
+    if started - daemon > restarts_api.LAUNCH_SECONDS or daemon < _midnight(
+        time.time()
+    ):
         return False
     return not any(restart.at >= daemon for restart in instance.restarts)
 

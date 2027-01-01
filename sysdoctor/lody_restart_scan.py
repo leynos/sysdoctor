@@ -138,9 +138,8 @@ def restart_lines(since: float) -> RestartLines:
     """
     try:
         next((Path.home() / ".lody/logs").iterdir(), None)
-    except FileNotFoundError:
-        pass  # No log yet is a quiet worker, not a failure.
     except OSError:
+        # A missing directory too: it cannot show that nothing happened.
         return RestartLines("", failed=1)
     found = activity_api.scan_logs(since)
     scan = _Pass(BYTE_CAP, time.monotonic() + TIME_CAP_SECONDS)

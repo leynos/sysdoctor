@@ -1,10 +1,11 @@
 """Read the Lody worker's restarts from the supervisor's own log lines.
 
 ``lody daemon-runner`` restarts its worker without the unit restarting, so the
-unit's properties never show it. The evidence is in ``~/.lody/logs``: the
-runner's crash lines, and the worker's announcement that it will restart to
-reclaim its heap. The functions here are pure; ``lody_instance`` reads the
-logs, the journal and the cgroup counters.
+unit's properties never show it. The evidence is in ``~/.lody/logs``: every
+worker writes its version as it starts, so each start after the daemon's own
+first one is a replacement. The runner's crash lines and the restart requests
+say why. The line forms are those of Lody 0.122.0. The functions here are pure;
+``lody_instance`` reads the logs, the journal and the cgroup counters.
 """
 
 import dataclasses
@@ -21,6 +22,11 @@ if typ.TYPE_CHECKING:
 OOM_KILL = "OOM kill"
 HEAP_BUDGET = "heap budget"
 OOM_DURING_HEAP = "OOM kill during heap restart"
+REMOTE_RESTART = "remote restart"
+V8_EXHAUSTED = "V8 heap exhausted"
+UNKNOWN = "unknown"
+# A worker this close after the daemon's own start was launched with it.
+LAUNCH_SECONDS = 60.0
 # How long before a crash line the kernel's kill may be journalled, and how long
 # after it the service manager's note about that kill may still arrive.
 OOM_LEAD_SECONDS = 10.0
@@ -30,10 +36,14 @@ RELOAD_ECHO_SECONDS = 1.0
 # Only lines written by these components count, so that the same words quoted
 # inside another log message are not mistaken for an event.
 _PREFIX = r"^\S+ \[[A-Z]+\] "
+# The runner logs a retry again, as "[starting]", when its delay runs out.
+_RUNNER = _PREFIX + r"\[daemon-runner\] (?:\[(?!starting\])[^\]]*\] )*"
 CRASH = re.compile(
-    _PREFIX + r"\[daemon-runner\] (?:\[[^\]]*\] )*"
-    r"Worker crashed with exit code (\w{1,16}); retrying"
+    _RUNNER + r"(?:Worker crashed with exit code (\w{1,16})"
+    r"|Worker exhausted its V8 heap); retrying"
 )
+REMOTE = re.compile(_RUNNER + r"Worker requested remote restart; respawning")
+LAUNCHED = re.compile(_RUNNER + r"Lody CLI v")
 PLANNED = re.compile(
     _PREFIX + r"\[start\] .*Loro WebAssembly live heap stays over its limit"
     r".*then restarting"
@@ -101,23 +111,74 @@ def is_restart_line(line: str) -> bool:
     Returns
     -------
     bool
-        Whether it records a crash, a planned restart or a worker start.
+        Whether it records a crash, a restart request, or the start of the
+        runner or a worker.
 
     Examples
     --------
     >>> is_restart_line("2026-01-02T03:04:05.000Z [INFO] [agent] done")
     False
     """
-    return any(pattern.match(line) for pattern in (CRASH, PLANNED, STARTED))
+    patterns = (CRASH, REMOTE, LAUNCHED, PLANNED, STARTED)
+    return any(pattern.match(line) for pattern in patterns)
 
 
-def parse_restarts(text: str, since: float) -> list[Restart]:
+@dataclasses.dataclass(slots=True)
+class _History:
+    """Follow the lines in order, keeping one restart for each replacement.
+
+    ``launched`` is the daemon's start until its first worker has been seen,
+    and ``is_launching`` is set between the runner's own first line and that
+    worker's. ``announced`` is the cause of a requested restart that no worker
+    has followed, and ``is_crashed`` is set once a crash has been counted.
+    """
+
+    launched: float | None = None
+    is_launching: bool = False
+    announced: str = ""
+    is_crashed: bool = False
+    found: list[Restart] = dataclasses.field(default_factory=list)
+
+    def read(self, stamp: float, line: str) -> None:
+        """Take one line into account."""
+        if crash := CRASH.match(line):
+            code = crash[1]
+            cause = V8_EXHAUSTED if code is None else _exit_cause(code)
+            self.found.append(Restart(stamp, self.announced or cause))
+            self.announced, self.is_crashed = "", True
+            self.is_launching = False
+        elif PLANNED.match(line):
+            self.announced = HEAP_BUDGET
+        elif REMOTE.match(line):
+            self.announced = REMOTE_RESTART
+        elif LAUNCHED.match(line):
+            self.is_launching, self.announced, self.is_crashed = True, "", False
+        elif STARTED.match(line):
+            self._start(stamp)
+
+    def _start(self, stamp: float) -> None:
+        """Count a worker start that is neither counted nor the daemon's own."""
+        age = None if self.launched is None else stamp - self.launched
+        is_first = age is not None and 0 <= age <= LAUNCH_SECONDS
+        if not (self.is_crashed or self.announced or self.is_launching or is_first):
+            self.found.append(Restart(stamp, UNKNOWN))
+        elif self.announced:
+            self.found.append(Restart(stamp, self.announced))
+        if age is not None and age >= 0:
+            self.launched = None
+        self.announced, self.is_crashed, self.is_launching = "", False, False
+
+
+def parse_restarts(
+    text: str, since: float, launched: float | None = None
+) -> list[Restart]:
     """Find the restarts that Lody's log lines record.
 
-    A planned heap-budget restart counts once, however often it is announced
-    and whether or not the runner also reports the exit as a crash; it is dated
-    by that crash, or by the new worker's start. An announcement that no new
-    worker has followed yet is not a restart.
+    A crash or a requested restart and the worker start that follows it are one
+    restart, dated by the crash or, without one, by the start. A request that
+    no new worker has followed yet is not a restart. A worker start that
+    nothing explains is one too, with an unknown cause, unless it is the first
+    after the daemon's own start.
 
     Parameters
     ----------
@@ -125,6 +186,9 @@ def parse_restarts(text: str, since: float) -> list[Restart]:
         Log lines, each led by an ISO 8601 UTC timestamp.
     since : float
         Epoch seconds before which restarts are not returned.
+    launched : float | None
+        When the daemon started, which marks its first worker when the
+        runner's own line is missing.
 
     Returns
     -------
@@ -140,19 +204,10 @@ def parse_restarts(text: str, since: float) -> list[Restart]:
     >>> [restart.cause for restart in parse_restarts(line, 0.0)]
     ['exit code 134']
     """
-    restarts = []
-    announced: float | None = None
+    history = _History(launched)
     for stamp, line in _stamped_lines(text):
-        if crash := CRASH.match(line):
-            cause = _exit_cause(crash[1]) if announced is None else HEAP_BUDGET
-            restarts.append(Restart(stamp, cause))
-            announced = None
-        elif PLANNED.match(line):
-            announced = stamp if announced is None else announced
-        elif announced is not None and STARTED.match(line):
-            restarts.append(Restart(stamp, HEAP_BUDGET))
-            announced = None
-    return [restart for restart in restarts if restart.at >= since]
+        history.read(stamp, line)
+    return [restart for restart in history.found if restart.at >= since]
 
 
 def _was_oom(at: float, evidence: OomEvidence) -> bool:
@@ -228,8 +283,9 @@ def attribute(restarts: list[Restart], evidence: OomEvidence) -> list[Restart]:
     Returns
     -------
     list[Restart]
-        The same restarts. A kill explains a crash, and also a planned restart
-        that had not finished when it struck.
+        The same restarts. A kill explains a crash or an unexplained start, and
+        also a planned restart that had not finished when it struck. A restart
+        that someone requested keeps its cause.
 
     Examples
     --------
@@ -241,7 +297,7 @@ def attribute(restarts: list[Restart], evidence: OomEvidence) -> list[Restart]:
             restart.at,
             OOM_DURING_HEAP if restart.cause == HEAP_BUDGET else OOM_KILL,
         )
-        if _was_oom(restart.at, evidence)
+        if restart.cause != REMOTE_RESTART and _was_oom(restart.at, evidence)
         else restart
         for restart in restarts
     ]
