@@ -251,7 +251,10 @@ that nothing explains, as one restart. A restart is dated by the crash; a crash
 whose replacement has not started yet already counts. A remote restart is dated
 the same way, at its own line, because the runner writes it after the old
 worker has gone. The worker's heap-budget announcement is one with the exit
-that follows it. The runner publishes a waiting retry again, when its runtime
+that follows it. A heap restart exits with status 1, so the runner reports it
+as a crash; a remote restart accepted while the worker drains makes it exit
+with the remote restart status instead, and that restart stays a
+`remote restart`. The runner publishes a waiting retry again, when its runtime
 probe gives up or its delay runs out, in whatever phase it is then in. So the
 same crash report with no spawn or start since is the same exit; a replacement
 that dies without a banner has its own spawn line, and counts. Without a log

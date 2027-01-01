@@ -105,8 +105,9 @@ class _History:
 
     def _exit(self, at: float, cause: events_api.ExitCause) -> None:
         """Count an exit that the runner reports."""
-        # The runner writes these once the old worker has gone.
-        if self.is_heap_announced:
+        # The runner writes these once the old worker has gone. A heap restart
+        # exits with status 1, so a request during its drain is a request.
+        if self.is_heap_announced and cause is not events_api.Cause.REMOTE_RESTART:
             cause = events_api.Cause.HEAP_BUDGET
         self.found.append(Restart(at, cause))
         self.is_counted = True
@@ -135,7 +136,7 @@ def find_restarts(
     and the start that follows it adds nothing. The same retry published again,
     with no spawn or start between, is the same exit. A heap restart that the
     worker announced is one with the exit or the start that follows, and is not
-    a restart until then. A worker start that nothing explains is one too, with
+    a restart until then; a restart request that follows keeps its own cause. A worker start that nothing explains is one too, with
     an unknown cause, unless it is the first after the daemon's own start.
 
     Parameters

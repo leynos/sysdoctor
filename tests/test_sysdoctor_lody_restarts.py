@@ -214,3 +214,15 @@ def test_what_the_journal_can_show(
     """A notice names a kill only when it cannot be a reload's repeat."""
     kills, gap = kills_api.weigh_journal(read, check)
     assert (kills, gap.name) == expected, (read, check)
+
+
+def test_a_restart_asked_for_while_the_heap_drains_keeps_its_cause() -> None:
+    """A heap restart ends in a crash report, so a request is a request."""
+    events = (
+        events_api.HeapRestartAnnounced(10),
+        events_api.RestartRequested(20),
+        events_api.WorkerStarted(21),
+    )
+    assert restarts_api.find_restarts(events, 0.0) == [
+        restarts_api.Restart(20, events_api.Cause.REMOTE_RESTART)
+    ], "one restart, and the request names it"

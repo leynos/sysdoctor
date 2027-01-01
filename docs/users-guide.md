@@ -236,7 +236,8 @@ A cause is one of:
 - `heap budget`: a restart that the worker announced to reclaim its
   WebAssembly heap;
 - `OOM kill during heap restart`: such a restart with OOM evidence at its exit;
-- `remote restart`: the worker asked the supervisor to replace it;
+- `remote restart`: the worker asked the supervisor to replace it, which also
+  names a request accepted while the worker drained for a heap restart;
 - `V8 heap exhausted`: the supervisor found the worker out of JavaScript heap;
 - `unknown`: a new worker started and no line says why;
 - `exit code N` or `signal`: what the runner reported, when nothing shows an
