@@ -284,6 +284,10 @@ def test_the_day_starts_where_the_observation_says(
 # 00:00:30 local: the replacement of a worker that went just before midnight.
 AFTER_MIDNIGHT = _utc(7, 23, 0, 30)
 BEFORE_MIDNIGHT = _utc(7, 22, 59, 59)
+# 00:00:03 local: soon enough for a four-second retry to be a repeat.
+JUST_AFTER = _utc(7, 23, 0, 3)
+REPEAT = "[daemon-runner] [{}] Worker crashed with exit code 1; retrying in 4s"
+WAITING = REPEAT.format("reconnecting")
 
 
 def _observe_over_midnight(
@@ -325,6 +329,30 @@ def _observe_over_midnight(
             "at least 1 restart",
             id="its-crash-today",
         ),
+        pytest.param(((JUST_AFTER, WAITING),), "no restart seen", id="repeat"),
+        pytest.param(
+            (
+                (JUST_AFTER, WAITING),
+                (JUST_AFTER + 1, REPEAT.format("offline")),
+                (JUST_AFTER + 2, SPAWNED),
+                (JUST_AFTER + 3, STARTED),
+            ),
+            "no restart seen",
+            id="repeat-and-its-replacement",
+        ),
+        pytest.param(
+            ((AFTER_MIDNIGHT, REPEAT.format("offline")),),
+            "no restart seen",
+            id="offline-form",
+        ),
+        pytest.param(
+            ((_utc(8, 11, 0), REPEAT.format("starting")),),
+            "no restart seen",
+            id="starting-form-at-noon",
+        ),
+        pytest.param(
+            ((_utc(8, 11, 0), WAITING),), "at least 1 restart", id="crash-at-noon"
+        ),
     ],
 )
 def test_a_partial_scan_counts_only_restarts_that_are_certainly_todays(
@@ -344,16 +372,22 @@ def test_a_partial_scan_counts_only_restarts_that_are_certainly_todays(
     assert worker["restarts_complete"] is False, "the list may be short"
 
 
-def test_a_start_after_a_crash_read_from_yesterday_is_not_todays(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    "today",
+    [
+        pytest.param(((AFTER_MIDNIGHT, STARTED),), id="start"),
+        pytest.param(((JUST_AFTER, WAITING), (AFTER_MIDNIGHT, STARTED)), id="repeat"),
+    ],
+)
+def test_a_restart_whose_crash_was_read_from_yesterday_is_not_todays(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    today: tuple[tuple[float, str], ...],
 ) -> None:
     """With the whole scan, the crash dates the restart to yesterday."""
-    crash = _line(BEFORE_MIDNIGHT, CRASH.format("1"))
+    crash = _line(BEFORE_MIDNIGHT, WAITING)
     observed = _observe_over_midnight(
-        monkeypatch,
-        tmp_path,
-        ((AFTER_MIDNIGHT, STARTED),),
-        gzip.compress(f"{crash}\n".encode()),
+        monkeypatch, tmp_path, today, gzip.compress(f"{crash}\n".encode())
     )
     row = report_api.render(observed)
     assert "(0 restarts today)" in row, row

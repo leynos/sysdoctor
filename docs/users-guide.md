@@ -265,10 +265,13 @@ the directory. The 10 seconds include listing it; if they pass before any log
 is read, the restarts are unavailable. `at least` means that a log could not be
 read or that one of those limits was reached; the times listed are then the
 latest of those seen, and newer restarts may be missing. A lower bound is
-certain: when the logs were only partly read, a worker start that no exit line
-reports is counted only if an earlier line of today, other than a spawn line,
-was read. Otherwise its worker may have gone before midnight, and the row can
-say `no restart seen today; Lody logs only partly read`.
+certain: when the logs were only partly read, what may have happened before
+midnight is not counted. That is a worker start that no exit line reports, and
+a crash report that may repeat an earlier one: any in the `offline` or
+`starting` phase, and a `reconnecting` one published within its retry delay of
+midnight, plus a second. An earlier line of today, other than a spawn line,
+settles either. So the row can say
+`no restart seen today; Lody logs only partly read`.
 `restarts today unavailable` means that no log written today could be read, for
 example because the log directory is missing or nothing has been written since
 midnight.
