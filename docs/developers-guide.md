@@ -68,8 +68,9 @@ vector in `sysdoctor`.
 
 Use `pytest-bdd` for behaviour that an operator would describe as a scenario,
 such as what a command reports for a given host state. Feature files live in
-`tests/features/`, and their steps in a `test_*_behaviour.py` module in
-`tests/`. Unit and property tests remain plain `pytest` and Hypothesis.
+`tests/features/`. A feature's own steps live in its `test_*_behaviour.py`
+module; steps that features share live in `tests/steps/`. Unit and property
+tests remain plain `pytest` and Hypothesis.
 
 - Bound every loop and sample a bounded number of Hypothesis examples. The
   suite is run under a memory cap in constrained environments, for example
@@ -180,8 +181,11 @@ when nothing matched, or `None` when the probe failed.
 `tests/features/lody_instance.feature` runs the whole command over fixtures.
 
 Steps that run the installed `sysdoctor` command live in
-`tests/steps/command_steps.py`, so that every feature can share them. Their
-module docstring says how to load them.
+`tests/steps/command_steps.py`; its module docstring says how to load them. The
+command runs with stubbed host commands and a fixture process table:
+`tests/steps/procfs_redirect/sitecustomize.py`, put on `PYTHONPATH`, points
+every `pathlib` path under `/proc` at that table, in the command and in the
+companions it starts. Nothing in the package exists for this.
 
 ## Static analysis exceptions
 

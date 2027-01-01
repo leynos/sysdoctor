@@ -6,3 +6,6 @@ Feature: The installed sysdoctor command
     When the installed sysdoctor command runs
     Then the command exits with status 0
     And the "Lody memory" row contains "WASM map unavailable (not found)"
+    # The one Codex worker exists only in the fixture process table.
+    And the "Codex agents" row contains "0 active, 0 idle, 1 unknown; sub-agents: 0"
+    And the "Claude agents" row contains "top-level: 0 active, 0 idle, 0 unknown"
