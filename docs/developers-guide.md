@@ -192,7 +192,8 @@ modules split by what they may touch:
 the indexing probe and the OOM reads: it returns the records, an empty string
 when nothing matched, or `None` when the probe failed.
 
-`tests/features/lody_instance.feature` runs the whole command over fixtures.
+`tests/features/lody_instance.feature` runs the whole command over fixtures, as
+`tests/features/timer_rows.feature` does for the timer rows.
 
 ## Static analysis exceptions
 
