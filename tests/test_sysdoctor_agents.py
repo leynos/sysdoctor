@@ -3,15 +3,12 @@
 import json
 import os
 import re
-import typing as typ
+from pathlib import Path
 
 import pytest
 
 import sysdoctor.agents as agents_api
 import sysdoctor.turns as turns_api
-
-if typ.TYPE_CHECKING:
-    from pathlib import Path
 
 NOW = 2_000_000_000.0
 HOUR = 3600.0
@@ -354,6 +351,29 @@ def test_parent_and_child_are_ordered_by_time_not_text(
     )
     assert _nonzero(_inventory(tmp_path)["claude"], "sub") == {state: 1}, (
         "the parent outlived only a child whose last record is no later"
+    )
+
+
+def test_a_transcript_that_cannot_be_dated_is_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write time lost between reading and measuring is not guessed."""
+    root = _claude_root(tmp_path)
+    _rollout(root, [_reply("tool_use")], quiet=60.0)
+    real_stat = Path.stat
+    reads: list[Path] = []
+
+    def vanishing(path: Path, **options: bool) -> os.stat_result:
+        """Fail once the transcript has been picked and read."""
+        if path == root:
+            reads.append(path)
+            if len(reads) > 1:
+                raise FileNotFoundError(path)
+        return real_stat(path, **options)
+
+    monkeypatch.setattr(Path, "stat", vanishing)
+    assert _nonzero(_inventory(tmp_path)["claude"], "top") == {"unknown": 1}, (
+        "unmeasured recency is neither working nor quiet"
     )
 
 

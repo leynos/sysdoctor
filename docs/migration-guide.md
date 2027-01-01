@@ -60,13 +60,16 @@ row text inside `assessments` changes.
 | --------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `active`  | `working`                                                        | Unfinished turn, transcript written in the last 10 minutes             |
 | `active`  | `quiet >10m`                                                     | Unfinished turn with no recent write: a long tool call, or a dead turn |
-| `active`  | `stale` (sub-agents)                                             | Unfinished and a day quiet, or (Claude) the parent finished later      |
+| `active`  | `stale` (sub-agents)                                             | Unfinished and a day quiet, or (Claude) no newer than its ended parent |
 | `idle`    | `idle` (top-level), `finished <24h` (sub-agents)                 | The last reply ended normally                                          |
 | `idle`    | `ended early`, `ended early <24h` (sub-agents)                   | API error, `max_tokens`, or an aborted Codex turn                      |
 | `idle`    | `history >24h` (sub-agents)                                      | Finished or ended, and not written for more than a day                 |
-| `unknown` | `unknown`, or `stale` for a child older than its finished parent | No readable lifecycle evidence, or (Claude) an abandoned child         |
+| `unknown` | `unknown`, or `stale` for a child no newer than its ended parent | No readable lifecycle evidence, or (Claude) an abandoned child         |
 
 _Table 2: How the old agent labels map onto the new states._
+
+An ended parent is one that finished or ended early; the comparison is between
+the time of its last record and that of the child's.
 
 An API error or `max_tokens` reply used to count as idle. It now counts as
 `ended early`, so a rise in that figure points at failing sessions rather than
