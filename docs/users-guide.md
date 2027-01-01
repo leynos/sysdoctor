@@ -276,7 +276,7 @@ when every log was read. Only logs written since an hour before midnight are
 read. If the worker crashed before then, its log may since have been rotated.
 The runner may then publish that crash again after midnight, with no
 replacement in between, for example because the machine slept. The restart is
-listed today, at the time of that line. The new worker does start today; only
+listed today, at the time of that line. The replacement follows that line; only
 the crash is older. `restarts today unavailable` means that no log written
 today could be read, for example because the log directory is missing or
 nothing has been written since midnight.
