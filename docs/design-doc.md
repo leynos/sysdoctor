@@ -224,8 +224,11 @@ allowed four modules.
 When the unit's `MainPID` is the Lody supervisor, `lody_worker` resolves its
 worker: the single direct child that runs the Lody CLI with `start`, whatever
 follows. The CLI is recognized by its path: the `lody` command, the packaged
-`lody/dist/index.js`, or a managed daemon's installed payload. Zero or several
-candidates produce an unavailable row rather than a guess. The supervisor pipes
+`lody/dist/index.js`, or a managed daemon's installed payload. A complete scan
+that finds none means that the worker is not running, and the instance row says
+so. Several candidates, or a scan that could not read or reach every entry,
+leave it unresolved: the memory row is unavailable and the instance row says
+`worker unknown` with the reason, rather than guessing. The supervisor pipes
 the worker's console output, so the journal probe applies only to a directly
 launched worker; otherwise readings come from `~/.lody/logs` lines newer than
 the worker's procfs start time.

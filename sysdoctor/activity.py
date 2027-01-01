@@ -225,6 +225,13 @@ def _has_indexing_marker(line: str) -> bool:
 def journal_output(argv: list[str], timeout: float) -> str | None:
     """Run one allowlisted journal read, keeping failure apart from no match.
 
+    Parameters
+    ----------
+    argv : list[str]
+        The complete vector, which ``command.run_probe`` must allow.
+    timeout : float
+        Seconds the probe may run.
+
     Returns
     -------
     str | None
