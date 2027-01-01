@@ -34,6 +34,15 @@ are the only intended differences:
 `python -m sysdoctor.buildlimits_cli` can run the collector. The collector sits
 at the 400-line module limit, so it cannot carry its own `__main__` guard.
 
+`sysdoctor/buildlimits_admission.py` reads the admission facts from either
+shape of status document. It is pure: `buildlimits.py` and
+`buildlimits_probe.py` import it, and it imports neither, so formatting does
+not depend on the module that runs subprocesses. `read_admission` returns
+`Reported` (the producer's own value, never backfilled), `Derived` (counts, each
+`None` when unknown) or `Unavailable`. Derived counts fail closed: a group
+list with an unreadable entry or a length other than `held`, or a queue record
+without its `request` identifier, leaves the count unknown, never smaller.
+
 The runtime uses only the Python standard library. Hypothesis supplies the
 property tests and Syrupy preserves the build-limits report snapshot. Tests
 remain under top-level `tests/` and import the package, not a directory of

@@ -4,6 +4,8 @@ Supervisors installed before buildlimits added the nested ``admission`` object
 report only the top-level ``queued`` and ``groups`` lists.
 """
 
+import copy
+import dataclasses
 import typing as typ
 
 import pytest
@@ -11,7 +13,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import sysdoctor.buildlimits as buildlimits_api
-import sysdoctor.buildlimits_probe as probe_api
+import sysdoctor.buildlimits_admission as admission_api
 
 UNKNOWN_COUNTS = "running n/a, draining n/a, server-drain n/a, queued n/a"
 
@@ -43,10 +45,13 @@ def _requests(count: int) -> list[dict[str, object]]:
 
 
 def _section(data: dict[str, object]) -> dict[str, object]:
-    """Read the tallied counts of a document without ``admission``."""
-    section = probe_api.admission_section(data)
-    assert isinstance(section, dict), "older documents yield a mapping"
-    return typ.cast("dict[str, object]", section)
+    """Read the known counts of a document without ``admission``."""
+    read = admission_api.read_admission(data)
+    assert not isinstance(read, admission_api.Reported), "nothing was reported"
+    if isinstance(read, admission_api.Unavailable):
+        return {}
+    counts = dataclasses.asdict(read)
+    return {name: count for name, count in counts.items() if count is not None}
 
 
 def _row(live: dict[str, typ.Any]) -> str:
@@ -169,7 +174,50 @@ def test_unavailable_status_reports_no_counts() -> None:
     assert _row(live) == "Unavailable: timeout", "A failed probe must stay failed"
 
 
-_STATES = st.lists(st.sampled_from(sorted(probe_api.GROUP_COUNTERS)), max_size=8)
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        pytest.param(
+            {"admission": None, "groups": [], "queued": []},
+            admission_api.Reported(None),
+            id="producer-even-when-unusable",
+        ),
+        pytest.param(
+            {"held": 0, "groups": [], "queued": None},
+            admission_api.Derived(running=0, draining=0, server_drain=0),
+            id="derived-in-part",
+        ),
+        pytest.param(
+            {"held": 1, "groups": [], "queued": None},
+            admission_api.Unavailable(),
+            id="nothing-available",
+        ),
+    ],
+)
+def test_the_result_says_where_the_counts_came_from(
+    data: dict[str, object], expected: admission_api.Admission
+) -> None:
+    """A caller can tell the producer's object, derived counts and none apart."""
+    assert admission_api.read_admission(data) == expected, "one source per result"
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(
+            _legacy(_groups("running", "draining"), _requests(2))["data"], id="lists"
+        ),
+        pytest.param({"admission": {"queued": 1}, "queued": [{}]}, id="producer"),
+    ],
+)
+def test_reading_does_not_modify_the_document(data: dict[str, object]) -> None:
+    """The live data is also published in ``--json``, so it stays as received."""
+    received = copy.deepcopy(data)
+    admission_api.read_admission(data)
+    assert data == received, "the document must not change"
+
+
+_STATES = st.lists(st.sampled_from(sorted(admission_api.GROUP_COUNTERS)), max_size=8)
 _BAD_GROUPS = st.sampled_from([None, "running", {}, {"state": 1}, {"state": "paused"}])
 _BAD_REQUESTS = st.sampled_from([None, 3, {}, {"request": "1"}, {"request": -1}])
 

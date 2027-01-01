@@ -592,7 +592,7 @@ reason = "Imported test scenarios keep explicit arrangements and semantic assert
 # dead-helper detection there. Names collected by pytest are entry points;
 # their function bodies and all other definitions remain checked.
 [tool.vulture]
-ignore_names = ["test_*", "pytestmark"]
+ignore_names = ["test_*", "pytestmark", "pytest_plugins"]
 # pytest-bdd calls step functions through their decorators, never by name.
 ignore_decorators = ["@given", "@when", "@then"]
 min_confidence = 60

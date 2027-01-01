@@ -2,7 +2,8 @@
 
 import json
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - bounded fixed read-only probes.
-import typing as typ
+
+from sysdoctor.buildlimits_admission import is_counter
 
 WINDOW_SECONDS = 900
 MAX_RECORDS = 10000
@@ -17,12 +18,6 @@ METRICS_COMMAND = (
     "--json",
 )
 ALLOWED_COMMANDS = frozenset({STATUS_COMMAND, METRICS_COMMAND})
-# Lifecycle states of a held compiler group, keyed to their admission counter.
-GROUP_COUNTERS = {
-    "running": "running",
-    "draining": "draining",
-    "server-drain": "server_drain",
-}
 
 
 def decode_document(text: str) -> dict[str, object] | None:
@@ -96,31 +91,6 @@ def probe(
     return result.returncode, document, None if document is not None else "invalid-json"
 
 
-def is_counter(value: object) -> typ.TypeGuard[int]:
-    """Recognize non-negative integer counters without accepting boolean flags.
-
-    Parameters
-    ----------
-    value : object
-        A counter decoded from JSON.
-
-    Returns
-    -------
-    bool
-        Whether the observation is an integer counter rather than a flag.
-
-    Examples
-    --------
-    >>> is_counter(False)
-    False
-    >>> is_counter(0)
-    True
-    """
-    if isinstance(value, bool):
-        return False
-    return isinstance(value, int) and value >= 0
-
-
 def _valid_live(data: dict[str, object] | None) -> bool:
     """Check the established health and slot fields, allowing older supervisors.
 
@@ -169,80 +139,6 @@ def live_status(timeout: float) -> dict[str, object]:
         "data": data if error is None else None,
         "error": error,
     }
-
-
-def _records(value: object) -> list[dict] | None:
-    """Accept a list only when every entry is a record that can be counted.
-
-    Returns
-    -------
-    list[dict] | None
-        The entries, or ``None`` when the value cannot be counted.
-    """
-    if not isinstance(value, list):
-        return None
-    records = [entry for entry in value if isinstance(entry, dict)]
-    return records if len(records) == len(value) else None
-
-
-def _group_counts(groups: object, held: object) -> dict[str, int]:
-    """Count held groups by state, or nothing if the list cannot be trusted.
-
-    The producer holds one token per group and reads both in one step, so a
-    list whose length differs from ``held`` is not a measurement.
-
-    Returns
-    -------
-    dict[str, int]
-        One count per admission counter, or an empty mapping.
-    """
-    records = _records(groups)
-    states = [] if records is None else [record.get("state") for record in records]
-    known = all(isinstance(state, str) and state in GROUP_COUNTERS for state in states)
-    if records is None or len(records) != held:
-        return {}
-    if not known:
-        return {}
-    return {counter: states.count(state) for state, counter in GROUP_COUNTERS.items()}
-
-
-def admission_section(data: dict[str, object]) -> object:
-    """Find the admission facts in either status shape that supervisors emit.
-
-    Supervisors with the readiness contract report an ``admission`` object,
-    which is returned untouched. Older ones list only the held ``groups`` and
-    the ``queued`` requests, so their counts are tallied from those lists.
-
-    Parameters
-    ----------
-    data : dict[str, object]
-        One decoded status document.
-
-    Returns
-    -------
-    object
-        The producer's ``admission`` value, or the counts that the lists
-        support. It never carries a readiness verdict for an older document.
-
-    Examples
-    --------
-    >>> data = {"held": 1, "groups": [{"state": "running"}], "queued": []}
-    >>> admission_section(data)
-    {'running': 1, 'draining': 0, 'server_drain': 0, 'queued': 0}
-    """
-    if "admission" in data:
-        return data["admission"]
-    waiting = _records(data.get("queued"))
-    if waiting is not None and not all(
-        is_counter(record.get("request")) for record in waiting
-    ):
-        waiting = None
-    counts: dict[str, object] = dict(
-        _group_counts(data.get("groups"), data.get("held"))
-    )
-    if waiting is not None:
-        counts["queued"] = len(waiting)
-    return counts
 
 
 def valid_report(value: object) -> bool:

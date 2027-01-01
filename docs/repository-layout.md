@@ -39,7 +39,8 @@ and `sysdoctor-cargo-cache` commands.
   sampler's version-1 snapshot, and `companions.py` renders its lock
   observations.
 - `buildlimits_snapshot.py` validates the build-limits companion's snapshot.
-  `buildlimits_probe.py` owns its fixed read-only probes, and `buildlimits.py`
+  `buildlimits_probe.py` owns its fixed read-only probes,
+  `buildlimits_admission.py` reads either admission shape, and `buildlimits.py`
   formats its rows.
 
 ## Tests and documentation
