@@ -112,10 +112,11 @@ def test_the_user_manager_is_asked_for_the_units_the_rows_need(
     installed = _units(STEMS[0]) | _units(STEMS[1])
 
     def manager(argv: list[str], _timeout: float) -> tuple[int, str]:
-        """Answer ``systemctl show`` with a block for each requested unit."""
+        """Answer the owner's ``systemctl show`` for each requested unit."""
+        is_owners = argv[:3] == ["systemctl", "--user", "show"]
         blocks = []
         for name in argv:
-            if name in installed:
+            if is_owners and name in installed:
                 lines = [f"{key}={value}" for key, value in installed[name].items()]
                 blocks.append("\n".join([f"Id={name}", *lines]))
         return 0, "\n\n".join(blocks)
