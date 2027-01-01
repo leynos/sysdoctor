@@ -5,9 +5,8 @@ unit's properties never show it. Each worker start after the daemon's own first
 one is a replacement, and the runner's exits and restart requests say why.
 ``lody_log_lines`` turns Lody's log lines into the ``lody_events`` read here, and
 ``lody_kills`` says which journal notices are kills. It is pure: no file, clock
-or log format, and it
-imports nothing from ``sysdoctor`` but those event types. ``lody_instance``
-gathers the evidence and passes every time in.
+or log format, and it imports nothing from ``sysdoctor`` but those event types.
+``lody_instance`` gathers the evidence and passes every time in.
 """
 
 import dataclasses
