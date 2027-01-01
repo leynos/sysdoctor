@@ -271,10 +271,13 @@ dates a report. A spawn line does not count as an earlier line, because it may
 belong to the same replacement, and a restart request counts by its own line.
 The price is that the day's first crash goes uncounted when nothing earlier
 from today was read, even at noon; the row says that the logs were only partly
-read. `lody_restarts` also attributes OOM kills from the unit journal and the
-rise of `memory.events` `oom_kill` across the dashboard's sample window. Only
-lines led by the writing component count, so quoted text in other log messages
-is not an event.
+read. A whole scan reads only logs written since an hour before midnight. It
+does not guard against a report repeated from a log rotated before then: the
+replacement still happens today, and applying the partial-scan rule there would
+hide the day's first crash on hosts whose logs were all read. `lody_restarts`
+also attributes OOM kills from the unit journal and the rise of `memory.events`
+`oom_kill` across the dashboard's sample window. Only lines led by the writing
+component count, so quoted text in other log messages is not an event.
 
 The journal evidence is the user manager's own notice that the kernel's OOM
 killer took a process of the unit. The manager writes that notice again as each
