@@ -120,7 +120,7 @@ def test_a_worker_resolves_only_when_exactly_one_child_matches(
         assert worker.pid == workers[0], "the single matching child is the worker"
     else:
         assert worker.pid is None, "zero or several matches resolve nothing"
-        assert worker.note, "an unresolved worker explains itself"
+        assert worker.reason, "an unresolved worker explains itself"
 
 
 @given(

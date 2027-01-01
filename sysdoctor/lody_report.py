@@ -10,6 +10,7 @@ import typing as typ
 import sysdoctor.lody_events as events_api
 import sysdoctor.lody_instance as instance_api
 import sysdoctor.lody_kills as kills_api
+import sysdoctor.lody_worker as worker_api
 
 # Restarts whose times the row lists; the count covers the whole day.
 LISTED_RESTARTS = 3
@@ -77,6 +78,46 @@ def cause_words(cause: events_api.ExitCause) -> str:
             return CAUSE_WORDS[cause]
 
 
+def worker_words(reason: worker_api.Reason | None) -> str:
+    """Word why the worker lookup named no process.
+
+    Parameters
+    ----------
+    reason : sysdoctor.lody_worker.Reason | None
+        The lookup's reason.
+
+    Returns
+    -------
+    str
+        The words that the instance and memory rows give.
+
+    Examples
+    --------
+    >>> worker_words(worker_api.SeveralWorkers("7", 2))
+    'Lody runner (PID 7) has 2 worker processes; it may be restarting'
+    """
+    match reason:
+        case worker_api.CommandLineUnreadable(pid):
+            return f"procfs unreadable: cannot read the command line of PID {pid}"
+        case worker_api.TableUnreadable(error):
+            return f"procfs unreadable: cannot scan the process table ({error})"
+        case worker_api.LookupIncomplete(runner, hidden, limit):
+            gaps = [f"procfs unreadable: {hidden} process entries"] if hidden else []
+            if limit is not None:
+                gaps.append(f"scan stopped at {limit} entries")
+            return (
+                f"Lody runner (PID {runner}) worker lookup incomplete "
+                f"({'; '.join(gaps)}), so no worker is named"
+            )
+        case worker_api.SeveralWorkers(runner, count):
+            detail = f"{count} worker processes"
+        case worker_api.NoWorker(runner):
+            detail = "no worker process"
+        case None:
+            return "no reason recorded"
+    return f"Lody runner (PID {runner}) has {detail}; it may be restarting"
+
+
 def _problem_words(problem: instance_api.WorkerProblem) -> str:
     """Word why no worker is named.
 
@@ -85,9 +126,9 @@ def _problem_words(problem: instance_api.WorkerProblem) -> str:
     str
         The worker phrase of the row.
     """
-    if isinstance(problem, instance_api.Unresolved):
-        return f"worker unknown: {problem.note}"
-    return PROBLEM_WORDS[problem]
+    if isinstance(problem, instance_api.Problem):
+        return PROBLEM_WORDS[problem]
+    return f"worker unknown: {worker_words(problem)}"
 
 
 def _worker_text(instance: instance_api.Instance) -> str:

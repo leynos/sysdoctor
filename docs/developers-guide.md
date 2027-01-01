@@ -150,10 +150,12 @@ modules split by what they may touch:
 - `lody_journal.py` makes the journal reads through an injected `JournalReader`.
 - `lody_instance.py` observes. Its `Sources` holds everything it reads from and
   its `Moment` the time; tests pass these rather than patching the clock or the
-  home directory. `Instance` holds the observation, with the unit's printed
-  start and a failed lookup's note as text; `units.timestamp` reads that start.
+  home directory. `Instance` holds values and typed reasons, never the row's
+  words; its only text is what the unit or the host reports, such as the unit's
+  printed start, which `units.timestamp` reads. `lody_worker.py` gives its
+  reason as a type, which the memory row words through `lody_report` too.
 - `lody_report.py` words an `Instance` as the row and as JSON, including every
-  cause, worker problem and journal gap, and probes nothing.
+  cause, worker problem, lookup reason and journal gap, and probes nothing.
 
 `activity.journal_output(argv, timeout)` is the shared journal read, used by
 the indexing probe and the OOM reads: it returns the records, an empty string

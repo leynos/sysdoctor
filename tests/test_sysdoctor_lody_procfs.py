@@ -22,6 +22,7 @@ from test_sysdoctor_lody_runner import (
 )
 
 import sysdoctor.lody as lody_api
+import sysdoctor.lody_report as report_api
 import sysdoctor.lody_worker as worker_api
 
 
@@ -122,7 +123,9 @@ def test_unreadable_runner_cmdline_is_not_a_direct_worker(
     _refuse(monkeypatch, "read_text", "cmdline", parent=RUNNER_PID)
     worker = worker_api.resolve_worker(RUNNER_PID, proc)
     assert worker.pid is None, "an unreadable runner has no resolved worker"
-    assert "procfs unreadable" in worker.note, "the cause is named"
+    assert "procfs unreadable" in report_api.worker_words(worker.reason), (
+        "the cause is named"
+    )
 
 
 @pytest.mark.parametrize(
@@ -143,7 +146,9 @@ def test_an_unreadable_entry_is_never_ignored(
     _refuse(monkeypatch, "read_text", "stat", parent=refused_pid)
     worker = worker_api.resolve_worker(RUNNER_PID, proc)
     assert worker.pid is None, "a hidden entry makes the lookup untrustworthy"
-    assert "procfs unreadable" in worker.note, "the hidden entry is named"
+    assert "procfs unreadable" in report_api.worker_words(worker.reason), (
+        "the hidden entry is named"
+    )
 
 
 def test_a_truncated_scan_does_not_resolve_a_worker(
@@ -154,8 +159,12 @@ def test_a_truncated_scan_does_not_resolve_a_worker(
     monkeypatch.setattr(worker_api, "SCAN_LIMIT", 1)
     worker = worker_api.resolve_worker(RUNNER_PID, proc)
     assert worker.pid is None, "entries beyond the bound may hold a second worker"
-    assert "scan stopped" in worker.note, "the truncation is named"
-    assert "restarting" not in worker.note, "it is not a lifecycle state"
+    assert "scan stopped" in report_api.worker_words(worker.reason), (
+        "the truncation is named"
+    )
+    assert "restarting" not in report_api.worker_words(worker.reason), (
+        "it is not a lifecycle state"
+    )
 
 
 def test_a_scan_that_fits_the_limit_is_complete(
@@ -206,3 +215,44 @@ def test_start_time_converts_ticks_since_boot(
     assert worker_api.start_time("7", tmp_path, ticks=100) == pytest.approx(1002.5), (
         "250 ticks at 100 per second follow boot by 2.5 seconds"
     )
+
+
+@pytest.mark.parametrize(
+    ("reason", "words"),
+    [
+        pytest.param(
+            worker_api.CommandLineUnreadable("7"),
+            "procfs unreadable: cannot read the command line of PID 7",
+            id="command-line",
+        ),
+        pytest.param(
+            worker_api.TableUnreadable("Permission denied"),
+            "procfs unreadable: cannot scan the process table (Permission denied)",
+            id="table",
+        ),
+        pytest.param(
+            worker_api.LookupIncomplete("7", hidden=2, scan_limit=9),
+            "Lody runner (PID 7) worker lookup incomplete (procfs unreadable: 2 "
+            "process entries; scan stopped at 9 entries), so no worker is named",
+            id="incomplete",
+        ),
+        pytest.param(
+            worker_api.SeveralWorkers("7", 2),
+            "Lody runner (PID 7) has 2 worker processes; it may be restarting",
+            id="several",
+        ),
+        pytest.param(
+            worker_api.NoWorker("7"),
+            "Lody runner (PID 7) has no worker process; it may be restarting",
+            id="none",
+        ),
+    ],
+)
+def test_each_reason_for_no_worker_has_its_words(
+    reason: worker_api.Reason, words: str
+) -> None:
+    """The lookup gives a typed reason, and the report alone words it."""
+    assert report_api.worker_words(reason) == words, reason
+    assert worker_api.Worker(None, reason=reason).missing is (
+        words.endswith("has no worker process; it may be restarting")
+    ), "only a complete, empty scan means that the worker is missing"

@@ -34,17 +34,77 @@ STAT_START_TICKS_INDEX = 19
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class CommandLineUnreadable:
+    """The main process's command line could not be read."""
+
+    pid: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class TableUnreadable:
+    """The process table could not be listed; ``error`` is the system's text."""
+
+    error: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class LookupIncomplete:
+    """The scan could not see enough to name a worker.
+
+    ``hidden`` counts entries that procfs refused, and ``scan_limit`` is set
+    when the scan stopped at that many entries.
+    """
+
+    runner: str
+    hidden: int = 0
+    scan_limit: int | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class SeveralWorkers:
+    """The runner has more than one worker process."""
+
+    runner: str
+    count: int
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class NoWorker:
+    """A complete scan found the runner with no worker process."""
+
+    runner: str
+
+
+type Reason = (
+    CommandLineUnreadable
+    | TableUnreadable
+    | LookupIncomplete
+    | SeveralWorkers
+    | NoWorker
+)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class Worker:
     """The process that holds Lody's WebAssembly heaps.
 
-    ``pid`` is ``None`` when it cannot be named; ``note`` then says why, and
-    ``missing`` is set only when a complete scan found no worker process.
+    ``pid`` is ``None`` when it cannot be named; ``reason`` then says why.
     """
 
     pid: str | None
     runner: str | None = None
-    note: str = ""
-    missing: bool = False
+    reason: Reason | None = None
+
+    @property
+    def missing(self) -> bool:
+        """Whether a complete scan found no worker process.
+
+        Returns
+        -------
+        bool
+            Whether the reason is ``NoWorker``.
+        """
+        return isinstance(self.reason, NoWorker)
 
 
 def _read_entry(path: Path) -> str | None:
@@ -237,35 +297,16 @@ def resolve_worker(main_pid: str, proc_root: Path = Path("/proc")) -> Worker:
     Worker
         ``main_pid`` itself for a directly launched ``lody start``; the
         runner's single ``lody start`` child under ``daemon-runner``; or an
-        unresolved result whose note says whether procfs was unreadable, the
+        unresolved result whose reason says whether procfs was unreadable, the
         worker is missing (for example between drain and respawn) or it is
         ambiguous.
     """
     cmdline = _read_entry(proc_root / main_pid / "cmdline")
     if cmdline is None:
-        return Worker(
-            None,
-            note=f"procfs unreadable: cannot read the command line of PID {main_pid}",
-        )
+        return Worker(None, reason=CommandLineUnreadable(main_pid))
     if RUNNER_ARGUMENT not in _argv_of(cmdline)[1:]:
         return Worker(main_pid)
     return _from_scan(main_pid, _children(main_pid, proc_root))
-
-
-def _gaps(scan: _Scan) -> list[str]:
-    """Describe what a scan could not see, in words for a dashboard row.
-
-    Returns
-    -------
-    list[str]
-        One phrase per gap: unreadable entries, or a scan cut by the bound.
-    """
-    gaps = []
-    if scan.unreadable:
-        gaps.append(f"procfs unreadable: {scan.unreadable} process entries")
-    if scan.truncated:
-        gaps.append(f"scan stopped at {SCAN_LIMIT} entries")
-    return gaps
 
 
 def _from_scan(runner: str, scan: _Scan) -> Worker:
@@ -275,28 +316,23 @@ def _from_scan(runner: str, scan: _Scan) -> Worker:
     -------
     Worker
         The single worker of a complete scan; otherwise an unresolved result
-        whose note names the failure, the gaps, or the lifecycle state.
+        whose reason names the failure, the gaps, or the lifecycle state.
     """
+    reason: Reason
     if scan.error:
-        note = f"procfs unreadable: cannot scan the process table ({scan.error})"
-        return Worker(None, runner=runner, note=note)
-    gaps = _gaps(scan)
-    if len(scan.workers) > 1:
-        detail = f"{len(scan.workers)} worker processes"
-    elif gaps:
+        reason = TableUnreadable(scan.error)
+    elif len(scan.workers) > 1:
+        reason = SeveralWorkers(runner, len(scan.workers))
+    elif scan.unreadable or scan.truncated:
         # An entry that could not be read, or one beyond the bound, may be a
         # second worker, so even a single visible worker is not trustworthy.
-        note = (
-            f"Lody runner (PID {runner}) worker lookup incomplete "
-            f"({'; '.join(gaps)}), so no worker is named"
-        )
-        return Worker(None, runner=runner, note=note)
+        limit = SCAN_LIMIT if scan.truncated else None
+        reason = LookupIncomplete(runner, scan.unreadable, limit)
     elif scan.workers:
         return Worker(scan.workers[0], runner=runner)
     else:
-        detail = "no worker process"
-    note = f"Lody runner (PID {runner}) has {detail}; it may be restarting"
-    return Worker(None, runner=runner, note=note, missing=not scan.workers)
+        reason = NoWorker(runner)
+    return Worker(None, runner=runner, reason=reason)
 
 
 def clock_ticks() -> int:

@@ -20,6 +20,7 @@ from pathlib import Path
 
 import sysdoctor.command as command_api
 import sysdoctor.lody_logs as logs_api
+import sysdoctor.lody_report as report_api
 import sysdoctor.lody_worker as worker_api
 import sysdoctor.log_stamps as stamps_api
 
@@ -389,7 +390,7 @@ def lody_memory(
         return "Unavailable: Lody is not running"
     worker = worker_api.resolve_worker(pid, proc_root)
     if worker.pid is None:
-        return f"Unavailable: {worker.note}"
+        return f"Unavailable: {report_api.worker_words(worker.reason)}"
     if worker.runner is not None:
         return _runner_row(worker, proc_root)
     return _journal_row(pid, timeout, proc_root)

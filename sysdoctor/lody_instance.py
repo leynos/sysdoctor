@@ -34,14 +34,7 @@ class Problem(enum.Enum):
     UNIT_UNQUERIED = enum.auto()
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class Unresolved:
-    """A worker that procfs could not name; ``note`` is the lookup's reason."""
-
-    note: str
-
-
-type WorkerProblem = Problem | Unresolved
+type WorkerProblem = Problem | worker_api.Reason
 
 
 def oom_kills(unit: dict[str, str]) -> int | None:
@@ -224,7 +217,8 @@ def _with_processes(instance: Instance, main_pid: str, sources: Sources) -> Inst
     """
     worker = worker_api.resolve_worker(main_pid, sources.proc_root)
     if worker.pid is None:
-        problem = Problem.NOT_RUNNING if worker.missing else Unresolved(worker.note)
+        reason = None if worker.missing else worker.reason
+        problem = reason or Problem.NOT_RUNNING
         return dataclasses.replace(instance, problem=problem)
     return dataclasses.replace(
         instance,
