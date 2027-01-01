@@ -14,6 +14,7 @@ import typing as typ
 from pathlib import Path
 
 import sysdoctor.activity as activity_api
+import sysdoctor.journal as records_api
 import sysdoctor.lody_journal as journal_api
 import sysdoctor.lody_kills as kills_api
 import sysdoctor.lody_log_lines as lines_api
@@ -113,7 +114,7 @@ class Sources:
 
     processes: Processes = dataclasses.field(default_factory=Processes)
     logs: Logs = dataclasses.field(default_factory=Logs)
-    journal: journal_api.JournalReader = activity_api.journal_output
+    journal: records_api.JournalReader = activity_api.journal_output
     counter: Counter = dataclasses.field(default_factory=Counter)
 
 

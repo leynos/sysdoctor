@@ -74,73 +74,71 @@ def _record(message: str | tuple[float, str]) -> str:
     return json.dumps({"__REALTIME_TIMESTAMP": stamp, "MESSAGE": text})
 
 
-def _journal(
-    monkeypatch: pytest.MonkeyPatch,
-    *messages: str | tuple[float, str],
-    failed: bool = False,
-) -> list[list[str]]:
-    """Script the sweep journal's records and note which reads were asked for."""
-    calls: list[list[str]] = []
-    records = "\n".join(_record(message) for message in messages)
+class _Journal:
+    """Answer as the shared journal reader would, and note the reads asked for."""
 
-    def read(argv: list[str], _timeout: float) -> str | None:
-        """Answer as the shared journal reader would."""
-        calls.append(argv)
-        return None if failed else records
+    def __init__(
+        self, *messages: str | tuple[float, str], failed: bool = False
+    ) -> None:
+        """Script the sweep journal's records."""
+        self.calls: list[list[str]] = []
+        self.reply = None if failed else "\n".join(map(_record, messages))
 
-    monkeypatch.setattr(timers_api.activity_api, "journal_output", read)
-    return calls
+    def __call__(self, argv: list[str], _timeout: float) -> str | None:
+        """Record one read and return the script."""
+        self.calls.append(argv)
+        return self.reply
 
 
-def _rows(units: dict[str, dict[str, str]]) -> dict[str, str]:
-    """Render both timer rows."""
-    return dict(timers_api.timer_rows(units, 3))
+def _rows(
+    units: dict[str, dict[str, str]], journal: _Journal | None = None
+) -> dict[str, str]:
+    """Render both timer rows from a scripted journal."""
+    return dict(timers_api.timer_rows(units, 3, journal or _Journal()))
 
 
 @pytest.mark.parametrize(
     ("stem", "label"),
     [(STEMS[0], "Scratch sweep"), (STEMS[1], "uv cache prune")],
 )
-def test_a_successful_run_is_healthy_and_dated(
-    monkeypatch: pytest.MonkeyPatch, stem: str, label: str
-) -> None:
+def test_a_successful_run_is_healthy_and_dated(stem: str, label: str) -> None:
     """The row gives the last result and when the unit last ran."""
-    _journal(monkeypatch, "removed 2 directories, about 100 bytes; kept 1")
-    row = _rows(_units(stem))[label]
+    journal = _Journal("removed 2 directories, about 100 bytes; kept 1")
+    row = _rows(_units(stem), journal)[label]
     assert row.startswith("Healthy (oneshot idle); timer active/waiting; "), row
     assert f"last result=success, exit=0; finished {RAN}" in row, row
     assert "dry run" not in row, "a real run is not called dry"
 
 
 @pytest.mark.parametrize("stem", STEMS)
-def test_a_failed_run_is_a_warning(monkeypatch: pytest.MonkeyPatch, stem: str) -> None:
+def test_a_failed_run_is_a_warning(stem: str) -> None:
     """A failure shows its result and exit status, and claims no run mode."""
-    calls = _journal(monkeypatch, "would remove 1 directories, about 1 bytes; kept 0")
+    journal = _Journal("would remove 1 directories, about 1 bytes; kept 0")
     failed = {"ActiveState": "failed", "Result": "exit-code", "ExecMainStatus": "1"}
-    rows = _rows(_units(stem, failed))
+    rows = _rows(_units(stem, failed), journal)
     row = next(row for row in rows.values() if row.startswith("WARNING"))
     assert "service failed; result=exit-code, exit=1" in row, row
     assert "dry run" not in row, "an earlier run's summary is not this run's"
-    assert not calls, "a failed run needs no journal read"
+    assert not journal.calls, "a failed run needs no journal read"
 
 
-def test_absent_units_are_not_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_absent_units_are_not_installed() -> None:
     """A host without the timers says so, and reads no journal."""
-    calls = _journal(monkeypatch)
+    journal = _Journal()
     units: dict[str, dict[str, str]] = {
         f"{stem}.{kind}": {"LoadState": "not-found", "ActiveState": "inactive"}
         for stem in STEMS
         for kind in ("service", "timer")
     }
-    assert set(_rows(units).values()) == {"Not installed"}, "absence is explicit"
-    assert not calls, "there is nothing to read"
+    assert set(_rows(units, journal).values()) == {"Not installed"}, "explicit"
+    assert not journal.calls, "there is nothing to read"
 
 
 def test_the_user_manager_is_asked_for_the_units_the_rows_need(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The real unit probe's reply reaches both rows."""
-    _journal(monkeypatch, "removed 1 directories, about 1 bytes; kept 0")
+    journal = _Journal("removed 1 directories, about 1 bytes; kept 0")
     installed = _units(STEMS[0]) | _units(STEMS[1])
 
     def manager(
@@ -157,7 +155,7 @@ def test_the_user_manager_is_asked_for_the_units_the_rows_need(
 
     # Stub the process, not the probe, so the allowlist judges the whole vector.
     monkeypatch.setattr(command_api.subprocess, "run", manager)
-    rows = _rows(host_api.services(3))
+    rows = _rows(host_api.services(3), journal)
     assert all(row.startswith("Healthy (oneshot idle); ") for row in rows.values()), (
         f"both service and timer pairs must be requested: {rows}"
     )
@@ -178,11 +176,8 @@ def test_half_an_installation_is_a_warning() -> None:
     )
 
 
-def test_no_run_since_boot_is_not_called_healthy(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_no_run_since_boot_is_not_called_healthy() -> None:
     """A restarted manager forgets the result, so none is claimed."""
-    _journal(monkeypatch)
     units = _units("uv-cache-prune", {"ExecMainExitTimestamp": ""})
     row = _rows(units)["uv cache prune"]
     assert row.startswith("No run since the user manager started; "), row
@@ -206,10 +201,9 @@ def test_no_run_since_boot_is_not_called_healthy(
     ],
 )
 def test_a_loaded_timer_that_will_not_fire_is_a_warning(
-    monkeypatch: pytest.MonkeyPatch, timer: dict[str, str], warning: str
+    timer: dict[str, str], warning: str
 ) -> None:
     """A successful last run does not help if there will be no next one."""
-    _journal(monkeypatch, "removed 1 directories, about 1 bytes; kept 0")
     row = _rows(_units("uv-cache-prune", timer=timer))["uv cache prune"]
     assert row.startswith(warning), row
 
@@ -232,15 +226,14 @@ def test_a_loaded_timer_that_will_not_fire_is_a_warning(
     ],
 )
 def test_the_sweep_row_says_when_the_last_run_was_dry(
-    monkeypatch: pytest.MonkeyPatch,
     messages: tuple[str, ...] | None,
     note: str,
 ) -> None:
     """A dry run removes nothing, so it must not pass for a sweep."""
-    calls = _journal(monkeypatch, *(messages or ()), failed=messages is None)
-    row = _rows(_units("stale-scratch-sweep"))["Scratch sweep"]
+    journal = _Journal(*(messages or ()), failed=messages is None)
+    row = _rows(_units("stale-scratch-sweep"), journal)["Scratch sweep"]
     assert row.endswith(note), row
-    assert calls == [command_api.SWEEP_JOURNAL], "one allowlisted read"
+    assert journal.calls == [command_api.SWEEP_JOURNAL], "one allowlisted read"
 
 
 DRY = "would remove 3 directories, about 2147483648 bytes; kept 4"
@@ -262,23 +255,21 @@ NO_SUMMARY = "; run mode unknown: no run summary in the journal"
     ],
 )
 def test_only_the_last_runs_summary_tells_its_mode(
-    monkeypatch: pytest.MonkeyPatch, message: tuple[float, str], note: str
+    message: tuple[float, str], note: str
 ) -> None:
     """An earlier run's line says nothing about the last one."""
-    _journal(monkeypatch, message)
-    row = _rows(_units("stale-scratch-sweep"))["Scratch sweep"]
+    journal = _Journal(message)
+    row = _rows(_units("stale-scratch-sweep"), journal)["Scratch sweep"]
     assert row.endswith(note), row
     assert note or "dry run" not in row, row
 
 
 @pytest.mark.parametrize("started", ["", "n/a", "Fri 2027-01-01 UTC"])
-def test_without_the_runs_start_the_mode_is_unknown(
-    monkeypatch: pytest.MonkeyPatch, started: str
-) -> None:
+def test_without_the_runs_start_the_mode_is_unknown(started: str) -> None:
     """No summary can be tied to a run whose start cannot be read."""
-    _journal(monkeypatch, REAL)
+    journal = _Journal(REAL)
     units = _units("stale-scratch-sweep", {"ExecMainStartTimestamp": started})
-    row = _rows(units)["Scratch sweep"]
+    row = _rows(units, journal)["Scratch sweep"]
     assert row.endswith("; run mode unknown: run start unreadable"), row
 
 

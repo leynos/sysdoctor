@@ -141,6 +141,12 @@ clock at each end of its sample window; the later reading is the observation's
 whether the window is evidence of a kill. The result goes into
 `DashboardInputs.lody`, which `lody_rows` renders with `lody_report.render`.
 
+`timers.timer_rows` renders the `Scratch sweep` and `uv cache prune` rows from
+the unit properties and the sweep's journal summary, which it reads through a
+`journal.JournalReader` that tests supply. `journal.py` holds that type and the
+one reader of a JSON journal record, and `units.timestamp` reads a unit's
+printed time.
+
 ## Lody restart reporting
 
 Design section [6.1](design-doc.md#61-lody-memory) says what the row means. The
@@ -195,9 +201,10 @@ carries a narrow `# ruff: ignore[...]` directive that says why. Widening an
 allowlist is a reviewed change, not an incidental edit. Tests that start a
 process carry the same style of annotation.
 
-The owner journal allowlist in `command.py` accepts `LODY_OOM_JOURNAL` and
-`LODY_RELOAD_CHECK` from `sysdoctor/command_journals.py`. Widening it means
-changing `tests/pinned_journals.py` and the allowlist properties in
+The owner journal allowlist in `command.py` accepts `LODY_OOM_JOURNAL`,
+`LODY_RELOAD_CHECK`, `CLEANUP_JOURNAL` and `SWEEP_JOURNAL` from
+`sysdoctor/command_journals.py`. Widening it means changing
+`tests/pinned_journals.py` and the allowlist properties in
 `tests/test_sysdoctor_command_properties.py` in the same commit.
 
 Ruff ignores `DOC201` and `DOC501` in test modules, because nested fakes and

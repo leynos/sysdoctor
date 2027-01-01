@@ -1,10 +1,19 @@
 """Read one record of a ``journalctl -o json`` export.
 
 ``entry`` gives the record's time, message and other fields, so that every
-reader of the journal dates and rejects records the same way.
+reader of the journal dates and rejects records the same way. A
+``JournalReader`` is what those readers take to run their command, so that a
+caller can supply another.
 """
 
 import json
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+# Runs one journal command within a timeout; ``None`` when it failed.
+type JournalReader = cabc.Callable[[list[str], float], str | None]
 
 
 def entry(line: str) -> tuple[float, str, dict[str, object]] | None:

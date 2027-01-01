@@ -20,7 +20,9 @@ SUMMARY = re.compile(
 )
 
 
-def _sweep_mode(started: float | None, timeout: float) -> str:
+def _sweep_mode(
+    started: float | None, timeout: float, read: journal_api.JournalReader
+) -> str:
     """Say whether the sweep's last run was a dry run.
 
     Only a summary written since that run started is its own: the journal may
@@ -33,7 +35,7 @@ def _sweep_mode(started: float | None, timeout: float) -> str:
     """
     if started is None:
         return "; run mode unknown: run start unreadable"
-    output = activity_api.journal_output(command_api.SWEEP_JOURNAL, timeout)
+    output = read(command_api.SWEEP_JOURNAL, timeout)
     if output is None:
         return "; run mode unknown: journal unavailable"
     for record in reversed(output.splitlines()):
@@ -63,7 +65,9 @@ def _has_succeeded(service: dict[str, str]) -> bool:
 
 
 def timer_rows(
-    units: dict[str, dict[str, str]], timeout: float
+    units: dict[str, dict[str, str]],
+    timeout: float,
+    read: journal_api.JournalReader = activity_api.journal_output,
 ) -> list[tuple[str, str]]:
     """Render the sweep and prune timer rows.
 
@@ -73,6 +77,8 @@ def timer_rows(
         Properties for every probed unit.
     timeout : float
         Journal probe budget in seconds.
+    read : sysdoctor.journal.JournalReader
+        Runs the sweep's journal read.
 
     Returns
     -------
@@ -88,7 +94,7 @@ def timer_rows(
     service = units.get(f"{SWEEP}.service", {})
     if _has_succeeded(service):
         started = unit_api.timestamp(service.get("ExecMainStartTimestamp") or "")
-        sweep += _sweep_mode(started, timeout)
+        sweep += _sweep_mode(started, timeout, read)
     return [
         ("Scratch sweep", sweep),
         ("uv cache prune", host_api.timer_health(units, PRUNE)),
