@@ -212,9 +212,10 @@ not rates
 ```
 
 A worker that started within a minute of the daemon is shown as
-`worker started with the daemon`. `worker not running` means that the runner
-has no worker: it is between restarts or has given up. `worker unknown` gives
-the reason why no process could be named, for example two candidates.
+`worker started with the daemon`. `worker not running` means that no worker
+exists: the unit is not active, or its runner has none because it is between
+restarts or has given up. `worker unknown` gives the reason why no process
+could be named, for example two candidates.
 
 A cause is one of:
 
