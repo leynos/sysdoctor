@@ -4,8 +4,12 @@ The module scans a runtime transcript backwards within a byte budget and
 classifies the newest record that carries lifecycle information. Records it
 cannot decode, and records without lifecycle evidence, are skipped rather than
 treated as state.
+
+It imports ``turns`` for the state rules. ``claude`` calls ``observed_turn``;
+``agents`` calls ``observed_turn`` and ``codex_role`` for Codex workers.
 """
 
+import datetime as dt
 import json
 import typing as typ
 
@@ -103,13 +107,14 @@ def _native_state(record: dict, kind: str) -> str | None:
     return _codex_state(record) if kind == "codex" else _claude_state(record)
 
 
-def native_record(path: Path, kind: str) -> tuple[str, str]:
+def native_record(path: Path, kind: str) -> tuple[str, float | None]:
     """Read the latest lifecycle evidence backwards, with a per-file byte cap.
 
     Returns
     -------
-    tuple[str, str]
-        Lifecycle evidence and timestamp; unavailable evidence remains unknown.
+    tuple[str, float | None]
+        Lifecycle evidence and its time in epoch seconds; unavailable evidence
+        remains unknown.
     """
     for line in _native_lines(path):
         if not _may_carry_state(line, kind):
@@ -120,7 +125,7 @@ def native_record(path: Path, kind: str) -> tuple[str, str]:
         evidence = _record_evidence(record, kind)
         if evidence is not None:
             return evidence
-    return "unknown", ""
+    return "unknown", None
 
 
 def quiet_for(path: Path, now: float) -> float | None:
@@ -139,13 +144,13 @@ def quiet_for(path: Path, now: float) -> float | None:
 
 def observed_turn(
     path: Path, kind: str, role: str, now: float
-) -> tuple[str, tuple[str, str]]:
+) -> tuple[str, tuple[str, float | None]]:
     """Read one transcript and classify its turn at ``now``.
 
     Returns
     -------
-    tuple[str, tuple[str, str]]
-        The inventory state, and the raw lifecycle evidence and timestamp.
+    tuple[str, tuple[str, float | None]]
+        The inventory state, and the lifecycle evidence with its record time.
     """
     record = native_record(path, kind)
     return turn_api.turn_state(record[0], quiet_for(path, now), role), record
@@ -191,7 +196,7 @@ def _decoded_record(line: bytes) -> dict | None:
     return record if isinstance(record, dict) else None
 
 
-def _record_evidence(record: dict, kind: str) -> tuple[str, str] | None:
+def _record_evidence(record: dict, kind: str) -> tuple[str, float | None] | None:
     """Return a record's lifecycle state and stamp when it carries one.
 
     Parameters
@@ -203,14 +208,32 @@ def _record_evidence(record: dict, kind: str) -> tuple[str, str] | None:
 
     Returns
     -------
-    tuple[str, str] | None
-        Lifecycle state and timestamp, or ``None`` when the record has none.
+    tuple[str, float | None] | None
+        Lifecycle state and record time, or ``None`` when the record has none.
     """
     state = _native_state(record, kind)
     if not state:
         return None
-    stamp = record.get("timestamp", "")
-    return state, stamp if isinstance(stamp, str) else ""
+    return state, _epoch(record.get("timestamp"))
+
+
+def _epoch(stamp: object) -> float | None:
+    """Read a record's ISO 8601 stamp as an instant that can be ordered.
+
+    A stamp without an offset names no instant, so it is treated as missing.
+
+    Returns
+    -------
+    float | None
+        Epoch seconds, or ``None`` when the stamp cannot be read.
+    """
+    if not isinstance(stamp, str):
+        return None
+    try:
+        moment = dt.datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    return None if moment.tzinfo is None else moment.timestamp()
 
 
 def codex_role(path: Path) -> str:

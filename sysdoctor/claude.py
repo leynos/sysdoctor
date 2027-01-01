@@ -3,6 +3,10 @@
 The module attributes a project's transcripts to the live Claude process that
 owns the working directory, and keeps ambiguous or stale child evidence
 explicitly unknown rather than reporting it as running work.
+
+It reads transcripts through ``transcripts`` and applies the parent rule from
+``turns``. ``agents`` builds a ``Scan`` and calls ``owned_counts`` for each
+Claude worker.
 """
 
 import dataclasses

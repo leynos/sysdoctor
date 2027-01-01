@@ -70,6 +70,24 @@ such as what a command reports for a given host state. Feature files live in
   resolves, and runs each installed command's `--help` from an unrelated
   directory.
 
+## Turn classification boundary
+
+Design section [6.2](design-doc.md#62-agent-turns) says what the agent rows
+mean. The rules live in `sysdoctor/turns.py`, which is pure: no file, clock or
+import from `sysdoctor`. Its public names are `turn_state`,
+`abandoned_by_parent`, `AGENT_STATES`, `FINISHED_EVIDENCE`,
+`AGENT_QUIET_SECONDS` and `AGENT_HISTORY_SECONDS`. An unfinished turn written
+within 600 s (`AGENT_QUIET_SECONDS`) is working; a child quiet or ended for
+86,400 s (`AGENT_HISTORY_SECONDS`) is stale or history.
+
+The dependencies point one way. `transcripts.py` imports `turns.py`;
+`claude.py` imports both; `agents.py` imports all three. Record stamps are
+parsed to epoch seconds in `transcripts.py`, so the rules compare instants, not
+text.
+
+`now` is injected: `agents.agent_inventory` takes it as an argument and passes
+it down, so tests fix the clock and set transcript modification times around it.
+
 ## Static analysis exceptions
 
 Only `sysdoctor/command.py` and `sysdoctor/buildlimits_probe.py` import

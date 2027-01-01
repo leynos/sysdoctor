@@ -10,14 +10,15 @@ import sysdoctor.turns as turns_api
 @pytest.mark.parametrize(
     ("parent", "child", "expected"),
     [
-        (("finished", "2"), ("unfinished", "1"), True),
-        (("ended_early", "2"), ("unfinished", "2"), True),
-        (("finished", "1"), ("unfinished", "2"), False),
-        (("unfinished", "2"), ("unfinished", "1"), False),
-        (("finished", "2"), ("finished", "1"), False),
-        (("finished", ""), ("unfinished", ""), False),
-        (("finished", "2"), ("unfinished", ""), False),
-        (("finished", ""), ("unfinished", "1"), False),
+        (("finished", 2.0), ("unfinished", 1.0), True),
+        (("ended_early", 2.0), ("unfinished", 2.0), True),
+        (("finished", 1.0), ("unfinished", 2.0), False),
+        (("unfinished", 2.0), ("unfinished", 1.0), False),
+        (("finished", 2.0), ("finished", 1.0), False),
+        (("finished", None), ("unfinished", None), False),
+        (("finished", 2.0), ("unfinished", None), False),
+        (("finished", None), ("unfinished", 1.0), False),
+        (("finished", 2.0), ("unfinished", 0.0), True),
     ],
     ids=[
         "older-child",
@@ -28,10 +29,14 @@ import sysdoctor.turns as turns_api
         "neither-dated",
         "undated-child",
         "undated-parent",
+        "epoch-zero-child",
     ],
 )
 def test_abandoned_by_parent_needs_an_older_unfinished_child(
-    parent: tuple[str, str], child: tuple[str, str], *, expected: bool
+    parent: tuple[str, float | None],
+    child: tuple[str, float | None],
+    *,
+    expected: bool,
 ) -> None:
     """Pin the parent-finished rule as a pure function of the two records."""
     assert turns_api.abandoned_by_parent(parent, child) is expected, (

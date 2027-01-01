@@ -283,6 +283,55 @@ def test_a_child_newer_than_its_finished_parent_is_still_working(
     )
 
 
+@pytest.mark.parametrize(
+    ("parent", "child", "state"),
+    [
+        pytest.param(
+            "2026-01-01T12:00:00.500Z",
+            "2026-01-01T12:00:00Z",
+            "stale",
+            id="child-without-a-fraction-is-older",
+        ),
+        pytest.param(
+            "2026-01-01T12:00:00Z",
+            "2026-01-01T12:00:00.500Z",
+            "working",
+            id="child-with-a-fraction-is-newer",
+        ),
+        pytest.param(
+            "2026-01-01T12:00:00Z",
+            "2026-01-01T13:30:00+02:00",
+            "stale",
+            id="older-in-another-offset",
+        ),
+        pytest.param(
+            "2026-01-01T12:00:00Z",
+            "2026-01-01T11:30:00-02:00",
+            "working",
+            id="newer-in-another-offset",
+        ),
+        pytest.param("later", "earlier", "working", id="neither-parses"),
+        pytest.param(
+            "2026-01-01T12:00:00Z", "2026-01-01", "working", id="child-has-no-zone"
+        ),
+    ],
+)
+def test_parent_and_child_are_ordered_by_time_not_text(
+    tmp_path: Path, parent: str, child: str, state: str
+) -> None:
+    """Order instants, and leave a child alone when either stamp cannot be read."""
+    root = _claude_root(tmp_path)
+    _rollout(root, [_reply("end_turn", parent)], quiet=HOUR)
+    _rollout(
+        root.with_suffix("") / "subagents/agent-child.jsonl",
+        [_reply("tool_use", child)],
+        quiet=60.0,
+    )
+    assert _nonzero(_inventory(tmp_path)["claude"], "sub") == {state: 1}, (
+        "the parent outlived only a child whose last record is no later"
+    )
+
+
 def test_the_inventory_leaves_transcripts_unmodified(tmp_path: Path) -> None:
     """Counting is a query: it must not rewrite or touch any transcript."""
     root = _claude_root(tmp_path)
