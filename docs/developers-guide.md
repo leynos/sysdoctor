@@ -120,9 +120,10 @@ root: it supplies a `lody_instance.Sources` with the process tree, clock tick
 rate, log directory, journal reader, clock, cgroup counter reader, monotonic
 clock and local day's start, and `dashboard` passes it on, so a command-level
 test can supply its own. The dashboard reads the clock at each end of its
-sample window; the later reading is the observation's `Moment.now`. The result
-goes into `DashboardInputs.lody`, which `lody_rows` renders with
-`lody_report.render`.
+sample window; the later reading is the observation's `Moment.now`.
+`lody_instance.rose_during` decides from the two counter readings whether the
+window is evidence of a kill. The result goes into `DashboardInputs.lody`, which
+`lody_rows` renders with `lody_report.render`.
 
 ## Lody restart reporting
 

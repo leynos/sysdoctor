@@ -212,3 +212,20 @@ def test_the_oom_window_runs_from_the_first_counter_read_to_the_second(
     args = argparse.Namespace(sample=0.05, timeout=1.0, log_window=5.0)
     dashboard_api.dashboard(args, {}, {"assessments": {}}, sources)
     assert seen == [window], "the window brackets the dashboard's sample"
+
+
+@pytest.mark.parametrize(
+    ("counts", "rose"),
+    [((1, 2), True), ((2, 2), False), ((None, 2), False), ((1, None), False)],
+    ids=["rose", "unchanged", "no-first-read", "no-second-read"],
+)
+def test_the_observation_decides_whether_the_counter_rose(
+    counts: tuple[int | None, int | None], *, rose: bool
+) -> None:
+    """The window is evidence only when both reads were made and it grew."""
+    first, last = counts
+    window = instance_api.rose_during(
+        instance_api.CounterReading(100.0, first),
+        instance_api.CounterReading(160.0, last),
+    )
+    assert window == ((100.0, 160.0) if rose else None), counts

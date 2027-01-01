@@ -46,7 +46,7 @@ MIN_TABLE_WIDTH = 40
 def _lody_instance(
     unit: dict[str, str],
     timeout: float,
-    window: tuple[float, int | None],
+    first: instance_api.CounterReading,
     sources: instance_api.Sources,
 ) -> instance_api.Instance:
     """Observe the Lody instance, noting an OOM kill during the sample window.
@@ -56,11 +56,9 @@ def _lody_instance(
     instance_api.Instance
         The observation; the cgroup counter counts only when it rose.
     """
-    since, before = window
-    after = sources.oom_kills(unit)
-    rose = before is not None and after is not None and after > before
-    now = sources.clock()
-    moment = instance_api.Moment(now, (since, now) if rose else None)
+    count = sources.oom_kills(unit)
+    last = instance_api.CounterReading(sources.clock(), count)
+    moment = instance_api.Moment(last.at, instance_api.rose_during(first, last))
     return instance_api.observe(unit, timeout, sources, moment)
 
 
@@ -91,7 +89,7 @@ def dashboard(
     """
     units = host_api.services(args.timeout)
     lody_unit = units.get(command_api.UNITS[0], {})
-    window = (sources.clock(), sources.oom_kills(lody_unit))
+    first = instance_api.CounterReading(sources.clock(), sources.oom_kills(lody_unit))
     before = host_api.sample()
     mold = mold_api.mold_sample(args.sample)
     after = host_api.sample()
@@ -102,7 +100,7 @@ def dashboard(
         cargo_cache,
         buildlimits,
         mold,
-        _lody_instance(lody_unit, args.timeout, window, sources),
+        _lody_instance(lody_unit, args.timeout, first, sources),
     )
     rows = [
         rows_api.memory_row(memory),

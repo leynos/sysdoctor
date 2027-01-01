@@ -102,6 +102,42 @@ class Sources:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class CounterReading:
+    """One reading of the unit cgroup's ``oom_kill`` counter, and its time."""
+
+    at: float
+    count: int | None
+
+
+def rose_during(
+    first: CounterReading, last: CounterReading
+) -> tuple[float, float] | None:
+    """Give the window between two readings when the counter rose in it.
+
+    Parameters
+    ----------
+    first : CounterReading
+        The reading that opens the sample window.
+    last : CounterReading
+        The reading that closes it.
+
+    Returns
+    -------
+    tuple[float, float] | None
+        The window's start and end, or ``None`` when either reading failed or
+        the counter did not rise.
+
+    Examples
+    --------
+    >>> rose_during(CounterReading(1.0, 0), CounterReading(2.0, 1))
+    (1.0, 2.0)
+    """
+    if first.count is None or last.count is None:
+        return None
+    return (first.at, last.at) if last.count > first.count else None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class Moment:
     """When an observation is made.
 
