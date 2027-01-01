@@ -6,13 +6,13 @@ fields and message texts. The second read runs only when that module asks for
 it.
 """
 
-import json
 import math
 import typing as typ
 
 import sysdoctor.activity as activity_api
 import sysdoctor.command as command_api
 import sysdoctor.command_journals as journals_api
+import sysdoctor.journal as journal_api
 import sysdoctor.lody_kills as kills_api
 
 if typ.TYPE_CHECKING:
@@ -31,14 +31,11 @@ def _journal_record(line: str) -> tuple[float, str, str] | None:
     tuple[float, str, str] | None
         Epoch seconds, message and unit, or ``None`` for an unusable record.
     """
-    try:
-        record = json.loads(line)
-        stamp = int(record["__REALTIME_TIMESTAMP"]) / 1e6
-        message = record["MESSAGE"]
-        unit = record.get("USER_UNIT", "")
-    except ValueError, KeyError, TypeError:
+    found = journal_api.entry(line)
+    if found is None:
         return None
-    return (stamp, message, unit) if isinstance(message, str) else None
+    stamp, message, fields = found
+    return stamp, message, str(fields.get("USER_UNIT", ""))
 
 
 def _journal_event(
@@ -71,7 +68,7 @@ def _reload_check(timeout: float, read: JournalReader) -> kills_api.ReloadVisibi
     output = read(command_api.LODY_RELOAD_CHECK, timeout)
     if output is None:
         return kills_api.ReloadVisibility.UNKNOWN
-    if any(_journal_record(line) for line in output.splitlines()):
+    if any(journal_api.entry(line) for line in output.splitlines()):
         return kills_api.ReloadVisibility.SHOWN
     return kills_api.ReloadVisibility.ABSENT
 

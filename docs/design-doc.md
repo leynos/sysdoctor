@@ -77,7 +77,8 @@ accepts these shapes only:
   units.
 - `journalctl --user` for the Lody event-loop read, with a digits-only,
   non-zero `_PID=` selector, for the Rust cleanup service's last 60 records,
-  and for the scratch sweep's last 20 summary lines.
+  and for the scratch sweep's last 20 summary lines. A summary counts only when
+  it was written since the sweep's last run started.
 - The OOM notice read behind [restart attribution](#61-lody-memory):
 
   ```bash

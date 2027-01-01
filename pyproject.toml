@@ -565,8 +565,12 @@ unit = "sysdoctor/buildlimits.py"
 reason = "Imported unchanged from the source repository as a parity import; the repeated structure is retained until a behaviour-preserving consolidation is reviewed. Imported locations: sysdoctor/buildlimits.py:177-179, sysdoctor/buildlimits.py:270-272. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
 
 [[tool.duplication_gate.allow]]
-members = ["sysdoctor/buildlimits_collect.py", "sysdoctor/companions.py"]
-reason = "Imported unchanged from the source repository as a parity import; the repeated structure is retained until a behaviour-preserving consolidation is reviewed. Imported locations: sysdoctor/buildlimits_collect.py:166-167, sysdoctor/companions.py:120-121. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+members = ["sysdoctor/buildlimits_collect.py", "sysdoctor/companions.py", "sysdoctor/timers.py"]
+reason = "Each leaves early with its own text when one optional reading is absent; the readings and the texts share no meaning."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_timers.py", "tests/test_sysdoctor_buildlimits_admission.py"]
+reason = "Both open with the same test-library imports; their cases share no subject."
 
 [[tool.duplication_gate.allow]]
 unit = "tests/test_sysdoctor_buildlimits_cache.py"

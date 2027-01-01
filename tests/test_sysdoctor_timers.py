@@ -4,8 +4,11 @@ A sweep that silently fails, or only ever runs dry, lets the disk fill. Each
 row says the last result and when it ran, or that the timer is not installed.
 """
 
+import datetime as dt
 import json
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - only its result type; no process runs.
+import time
+import typing as typ
 
 import pytest
 from hypothesis import given, settings
@@ -15,8 +18,26 @@ import sysdoctor.command as command_api
 import sysdoctor.host as host_api
 import sysdoctor.timers as timers_api
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+STARTED = "Fri 2027-01-01 03:00:01 UTC"
+STARTED_AT = dt.datetime(2027, 1, 1, 3, 0, 1, tzinfo=dt.UTC).timestamp()
 RAN = "Fri 2027-01-01 03:00:05 UTC"
 STEMS = ("stale-scratch-sweep", "uv-cache-prune")
+
+
+@pytest.fixture
+def utc(monkeypatch: pytest.MonkeyPatch) -> cabc.Iterator[None]:
+    """Run in the zone that the fixture's unit timestamps name."""
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+pytestmark = pytest.mark.usefixtures(utc.__name__)
 
 
 def _units(
@@ -30,6 +51,7 @@ def _units(
         "ActiveState": "inactive",
         "Result": "success",
         "ExecMainStatus": "0",
+        "ExecMainStartTimestamp": STARTED,
         "ExecMainExitTimestamp": RAN,
     }
     healthy_timer = {
@@ -45,12 +67,21 @@ def _units(
     }
 
 
+def _record(message: str | tuple[float, str]) -> str:
+    """Export one message, stamped seconds after the last run's start."""
+    after, text = message if isinstance(message, tuple) else (2.0, message)
+    stamp = str(int((STARTED_AT + after) * 1e6))
+    return json.dumps({"__REALTIME_TIMESTAMP": stamp, "MESSAGE": text})
+
+
 def _journal(
-    monkeypatch: pytest.MonkeyPatch, *messages: str, failed: bool = False
+    monkeypatch: pytest.MonkeyPatch,
+    *messages: str | tuple[float, str],
+    failed: bool = False,
 ) -> list[list[str]]:
     """Script the sweep journal's records and note which reads were asked for."""
     calls: list[list[str]] = []
-    records = "\n".join(json.dumps({"MESSAGE": message}) for message in messages)
+    records = "\n".join(_record(message) for message in messages)
 
     def read(argv: list[str], _timeout: float) -> str | None:
         """Answer as the shared journal reader would."""
@@ -210,6 +241,45 @@ def test_the_sweep_row_says_when_the_last_run_was_dry(
     row = _rows(_units("stale-scratch-sweep"))["Scratch sweep"]
     assert row.endswith(note), row
     assert calls == [command_api.SWEEP_JOURNAL], "one allowlisted read"
+
+
+DRY = "would remove 3 directories, about 2147483648 bytes; kept 4"
+REAL = "removed 5 directories, about 9 bytes; kept 0"
+NO_SUMMARY = "; run mode unknown: no run summary in the journal"
+
+
+@pytest.mark.parametrize(
+    ("message", "note"),
+    [
+        # The journal lost the last run's line and holds an earlier run's.
+        pytest.param((-86400.0, REAL), NO_SUMMARY, id="old-real-line-only"),
+        pytest.param((-86400.0, DRY), NO_SUMMARY, id="old-dry-line-only"),
+        pytest.param(
+            (0.3, DRY),
+            "; dry run: would remove 3 directories, 2.0 GiB",
+            id="in-the-same-second-as-the-start",
+        ),
+    ],
+)
+def test_only_the_last_runs_summary_tells_its_mode(
+    monkeypatch: pytest.MonkeyPatch, message: tuple[float, str], note: str
+) -> None:
+    """An earlier run's line says nothing about the last one."""
+    _journal(monkeypatch, message)
+    row = _rows(_units("stale-scratch-sweep"))["Scratch sweep"]
+    assert row.endswith(note), row
+    assert note or "dry run" not in row, row
+
+
+@pytest.mark.parametrize("started", ["", "n/a", "Fri 2027-01-01 UTC"])
+def test_without_the_runs_start_the_mode_is_unknown(
+    monkeypatch: pytest.MonkeyPatch, started: str
+) -> None:
+    """No summary can be tied to a run whose start cannot be read."""
+    _journal(monkeypatch, REAL)
+    units = _units("stale-scratch-sweep", {"ExecMainStartTimestamp": started})
+    row = _rows(units)["Scratch sweep"]
+    assert row.endswith("; run mode unknown: run start unreadable"), row
 
 
 # No deadline: pure rendering, and a loaded runner can stall any example.

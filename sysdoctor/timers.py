@@ -1,15 +1,16 @@
 """Report the scratch-sweep and uv-cache-prune user timers.
 
-Unit properties give each row its health. The sweep's own journal summary says
-whether its last run was a dry run, which removes nothing.
+Unit properties give each row its health. The sweep's own journal summary, if
+written since the last run started, says whether that run was a dry run, which
+removes nothing.
 """
 
-import json
 import re
 
 import sysdoctor.activity as activity_api
 import sysdoctor.command as command_api
 import sysdoctor.host as host_api
+import sysdoctor.journal as journal_api
 import sysdoctor.units as unit_api
 
 SWEEP = "stale-scratch-sweep"
@@ -19,34 +20,28 @@ SUMMARY = re.compile(
 )
 
 
-def _summary(record: str) -> re.Match[str] | None:
-    """Read a run summary from one JSON journal record.
+def _sweep_mode(started: float | None, timeout: float) -> str:
+    """Say whether the sweep's last run was a dry run.
 
-    Returns
-    -------
-    re.Match[str] | None
-        The summary's verb, directory count and bytes, or ``None``.
-    """
-    try:
-        message = json.loads(record)["MESSAGE"]
-    except ValueError, KeyError, TypeError:
-        return None
-    return SUMMARY.match(message) if isinstance(message, str) else None
-
-
-def _sweep_mode(timeout: float) -> str:
-    """Say whether the sweep's newest summary was from a dry run.
+    Only a summary written since that run started is its own: the journal may
+    have lost the line, and then an earlier run's would answer for it.
 
     Returns
     -------
     str
-        A semicolon-led note, empty when the newest run removed for real.
+        A semicolon-led note, empty when the last run removed for real.
     """
+    if started is None:
+        return "; run mode unknown: run start unreadable"
     output = activity_api.journal_output(command_api.SWEEP_JOURNAL, timeout)
     if output is None:
         return "; run mode unknown: journal unavailable"
     for record in reversed(output.splitlines()):
-        if found := _summary(record):
+        entry = journal_api.entry(record)
+        if entry and (found := SUMMARY.match(entry[1])):
+            # The start has whole seconds, so a line in that second counts.
+            if entry[0] < started:
+                break
             if found[1] != "would remove":
                 return ""
             size = unit_api.gib(int(found[3]))
@@ -90,8 +85,10 @@ def timer_rows(
     ('Scratch sweep', 'Unavailable: the user manager could not be queried')
     """
     sweep = host_api.timer_health(units, SWEEP)
-    if _has_succeeded(units.get(f"{SWEEP}.service", {})):
-        sweep += _sweep_mode(timeout)
+    service = units.get(f"{SWEEP}.service", {})
+    if _has_succeeded(service):
+        started = unit_api.timestamp(service.get("ExecMainStartTimestamp") or "")
+        sweep += _sweep_mode(started, timeout)
     return [
         ("Scratch sweep", sweep),
         ("uv cache prune", host_api.timer_health(units, PRUNE)),

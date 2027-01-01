@@ -124,8 +124,9 @@ report, for example after a reboot.
 
 The scratch sweep removes nothing when it runs with `--dry-run`. The row then
 ends with `dry run:` and what the sweep would have removed, read from the run's
-own summary line in the user journal. `run mode unknown` means that the summary
-could not be read, so the run may have been a dry run.
+own summary line in the user journal. Only a line written since the last run
+started counts. `run mode unknown` means that no such line, or the run's start,
+could be read, so the run may have been a dry run.
 
 ### Build limits
 
