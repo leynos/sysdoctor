@@ -18,6 +18,13 @@ def line_timestamp(line: str) -> float | None:
     -------
     float | None
         The parsed timestamp, or ``None`` when the line has none.
+
+    Examples
+    --------
+    >>> line_timestamp("1970-01-01T00:00:01.000Z [INFO] [agent] done")
+    1.0
+    >>> line_timestamp("a line without one") is None
+    True
     """
     try:
         return dt.datetime.fromisoformat(line[:24]).timestamp()

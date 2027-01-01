@@ -192,7 +192,7 @@ def render(instance: instance_api.Instance) -> str:
     --------
     >>> from sysdoctor.lody_instance import Instance
     >>> render(Instance()).split("; ")[:2]
-    ['daemon started unknown', 'worker not running']
+    ['daemon started unknown', 'worker not running (0 restarts today)']
     """
     return (
         f"daemon started {instance.unit_started or 'unknown'}; "

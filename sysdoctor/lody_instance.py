@@ -169,7 +169,14 @@ class Instance:
 def _with_restarts(
     instance: Instance, timeout: float, sources: Sources, moment: Moment
 ) -> Instance:
-    """Add today's restarts and causes, or ``None`` when the logs cannot tell."""
+    """Add today's restarts and their causes to an observation.
+
+    Returns
+    -------
+    Instance
+        The observation, with ``restarts`` set to ``None`` when the logs cannot
+        tell.
+    """
     since = sources.day_start(moment.now)
     logs = scan_api.restart_lines(
         restarts_api.read_from(since), sources.logs, sources.monotonic
@@ -201,7 +208,13 @@ def _with_restarts(
 
 
 def _with_processes(instance: Instance, main_pid: str, sources: Sources) -> Instance:
-    """Add the worker and its start to an observation, or why none is named."""
+    """Add the worker's process facts to an observation.
+
+    Returns
+    -------
+    Instance
+        The observation with the worker and its start, or why none is named.
+    """
     worker = worker_api.resolve_worker(main_pid, sources.proc_root)
     if worker.pid is None:
         reason = None if worker.missing else worker.reason
@@ -217,7 +230,13 @@ def _with_processes(instance: Instance, main_pid: str, sources: Sources) -> Inst
 
 
 def _is_running(state: str | None, pid: str) -> bool:
-    """Report whether the unit is active with a main process to look up."""
+    """Report whether the unit has a live main process to look up.
+
+    Returns
+    -------
+    bool
+        Whether the unit is active with a non-zero process identifier.
+    """
     has_pid = pid.isdigit() and pid != "0"
     return state == "active" and has_pid
 
