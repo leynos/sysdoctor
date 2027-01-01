@@ -117,11 +117,12 @@ gone: the log signals are one of the `lody_rows`.
 `dashboard()` returns the rows and the one Lody observation they present;
 `main` turns that into the `lody` object of `--json`. `main` is the composition
 root: it supplies a `lody_instance.Sources` with the process tree, clock tick
-rate, log directory, journal reader, clock and cgroup counter reader, and
-`dashboard` passes it on, so a command-level test can supply its own. The
-dashboard reads the clock at each end of its sample window; the later reading
-is the observation's `Moment.now`. The result goes into `DashboardInputs.lody`,
-which `lody_rows` renders with `lody_report.render`.
+rate, log directory, journal reader, clock, cgroup counter reader, monotonic
+clock and local day's start, and `dashboard` passes it on, so a command-level
+test can supply its own. The dashboard reads the clock at each end of its
+sample window; the later reading is the observation's `Moment.now`. The result
+goes into `DashboardInputs.lody`, which `lody_rows` renders with
+`lody_report.render`.
 
 ## Lody restart reporting
 

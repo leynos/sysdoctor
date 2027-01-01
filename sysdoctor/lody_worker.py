@@ -31,8 +31,6 @@ STAT_PARENT_INDEX = 1
 MANAGED_PAYLOADS = (".lody", "daemon-managed", "payloads")
 # Indexes count the fields after the command name: state, ppid, ... starttime.
 STAT_START_TICKS_INDEX = 19
-# The host's clock ticks in a second, in which a process's start is counted.
-CLOCK_TICKS: int = os.sysconf("SC_CLK_TCK")
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -301,8 +299,19 @@ def _from_scan(runner: str, scan: _Scan) -> Worker:
     return Worker(None, runner=runner, note=note, missing=not scan.workers)
 
 
+def clock_ticks() -> int:
+    """Ask the host how many clock ticks it counts in a second.
+
+    Returns
+    -------
+    int
+        The rate in which procfs counts a process's start.
+    """
+    return os.sysconf("SC_CLK_TCK")
+
+
 def start_time(
-    pid: str, proc_root: Path = Path("/proc"), ticks: int = CLOCK_TICKS
+    pid: str, proc_root: Path = Path("/proc"), ticks: int | None = None
 ) -> float | None:
     """Date a process from procfs as epoch seconds.
 
@@ -312,8 +321,8 @@ def start_time(
         Process whose start time is wanted.
     proc_root : Path
         Directory holding the process tree, injectable for tests.
-    ticks : int
-        Clock ticks in a second.
+    ticks : int | None
+        Clock ticks in a second, or ``None`` to ask the host.
 
     Returns
     -------
@@ -330,7 +339,8 @@ def start_time(
         return None
     if not fields[STAT_START_TICKS_INDEX].isdigit():
         return None
-    return int(boot[1]) + int(fields[STAT_START_TICKS_INDEX]) / ticks
+    rate = clock_ticks() if ticks is None else ticks
+    return int(boot[1]) + int(fields[STAT_START_TICKS_INDEX]) / rate
 
 
 def is_replaced(worker: Worker, started: float, proc_root: Path) -> bool:

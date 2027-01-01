@@ -593,7 +593,7 @@ members = ["tests/test_sysdoctor_lody_instance.py", "tests/test_sysdoctor_buildl
 reason = "Unrelated one-line environment overrides: a test zone and a test cache location. See docs/developers-guide.md#lody-restart-test-duplication."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_sysdoctor_lody_claims.py", "tests/test_sysdoctor_lody_oom_journal.py", "tests/test_sysdoctor_lody_restart_evidence.py", "tests/test_sysdoctor_lody_replacements.py"]
+members = ["tests/test_sysdoctor_lody_claims.py", "tests/test_sysdoctor_lody_oom_journal.py", "tests/test_sysdoctor_lody_restart_evidence.py", "tests/test_sysdoctor_lody_replacements.py", "tests/test_sysdoctor_lody_behaviour.py"]
 reason = "Each module imports the same synthetic Lody host helpers and clock fixtures; their cases share no logic. See docs/developers-guide.md#lody-restart-test-duplication."
 
 [[tool.duplication_gate.allow]]

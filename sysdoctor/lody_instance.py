@@ -63,6 +63,23 @@ def oom_kills(unit: dict[str, str]) -> int | None:
     return procfs_api.fields(procfs_api.read(path / "memory.events")).get("oom_kill")
 
 
+def local_midnight(now: float) -> float:
+    """Return the start of the local day holding ``now``.
+
+    Parameters
+    ----------
+    now : float
+        Epoch seconds.
+
+    Returns
+    -------
+    float
+        Epoch seconds of local midnight.
+    """
+    day = time.localtime(now)
+    return time.mktime((day.tm_year, day.tm_mon, day.tm_mday, 0, 0, 0, 0, 0, -1))
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class Sources:
     """Everything one observation reads from this host.
@@ -70,15 +87,18 @@ class Sources:
     ``proc_root`` holds the process tree and ``ticks`` is its clock ticks in a
     second. ``logs`` is Lody's log directory, ``journal`` runs one journal
     command, ``clock`` gives the time and ``oom_kills`` reads the unit cgroup's
-    counter.
+    counter. ``monotonic`` times the log scan's cap and ``day_start`` gives the
+    local midnight before a moment.
     """
 
     proc_root: Path = Path("/proc")
     logs: Path = dataclasses.field(default_factory=files_api.log_directory)
     journal: journal_api.JournalReader = activity_api.journal_output
-    ticks: int = worker_api.CLOCK_TICKS
+    ticks: int = dataclasses.field(default_factory=worker_api.clock_ticks)
     clock: cabc.Callable[[], float] = time.time
     oom_kills: cabc.Callable[[dict[str, str]], int | None] = oom_kills
+    monotonic: cabc.Callable[[], float] = time.monotonic
+    day_start: cabc.Callable[[float], float] = local_midnight
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -117,18 +137,6 @@ class Instance:
     is_first_worker: bool = False
 
 
-def _midnight(now: float) -> float:
-    """Return the start of the local day holding ``now``.
-
-    Returns
-    -------
-    float
-        Epoch seconds of local midnight.
-    """
-    day = time.localtime(now)
-    return time.mktime((day.tm_year, day.tm_mon, day.tm_mday, 0, 0, 0, 0, 0, -1))
-
-
 def _with_restarts(
     instance: Instance, timeout: float, sources: Sources, moment: Moment
 ) -> Instance:
@@ -140,8 +148,10 @@ def _with_restarts(
         The observation, with ``restarts`` set to ``None`` when the logs cannot
         tell.
     """
-    since = _midnight(moment.now)
-    logs = scan_api.restart_lines(restarts_api.read_from(since), sources.logs)
+    since = sources.day_start(moment.now)
+    logs = scan_api.restart_lines(
+        restarts_api.read_from(since), sources.logs, sources.monotonic
+    )
     seen = restarts_api.coverage(
         logs.newest, since, missed=bool(logs.failed or logs.truncated)
     )

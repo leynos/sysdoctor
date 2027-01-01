@@ -6,6 +6,7 @@ busy host is larger than the budget the other rows read, so the restart scan
 streams the whole of it and stops only at its own caps.
 """
 
+import dataclasses
 import gzip
 import itertools
 import math
@@ -16,10 +17,12 @@ import pytest
 from test_sysdoctor_lody_instance import (
     CRASH,
     NOW,
+    UNIT,
     _journal,
     _line,
     _logs,
     _observe,
+    _sources,
     _tree,
     _utc,
     fixed_clock,
@@ -245,3 +248,31 @@ def test_a_listing_cut_at_its_cap_says_the_logs_were_partly_read(
     monkeypatch.setattr(files_api, "CANDIDATE_CAP", 1)
     found = scan_api.restart_lines(0.0, tmp_path / ".lody" / "logs")
     assert (found.truncated, found.read) == (True, 1), found
+
+
+def test_the_time_cap_is_read_on_the_observations_clock(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A deadline that passes during the first read is the observer's to set."""
+    _logs(tmp_path, _line(_utc(8, 9, 0), CRASH.format("1")))
+    _journal(monkeypatch)
+    late = scan_api.TIME_CAP_SECONDS + 1
+    readings = itertools.chain([0.0, 0.0, 0.0], itertools.repeat(late))
+    sources = dataclasses.replace(
+        _sources(_tree(tmp_path)), monotonic=lambda: next(readings)
+    )
+    observed = instance_api.observe(UNIT, 3, sources, instance_api.Moment(NOW))
+    assert NOTHING_KEPT in report_api.render(observed), observed
+
+
+def test_the_day_starts_where_the_observation_says(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Restarts are counted from the local day's start that the sources give."""
+    _logs(tmp_path, _line(_utc(8, 9, 0), CRASH.format("1")))
+    _journal(monkeypatch)
+    sources = dataclasses.replace(
+        _sources(_tree(tmp_path)), day_start=lambda _now: _utc(8, 10, 0)
+    )
+    observed = instance_api.observe(UNIT, 3, sources, instance_api.Moment(NOW))
+    assert "(0 restarts today)" in report_api.render(observed), observed
