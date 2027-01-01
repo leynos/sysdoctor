@@ -116,6 +116,9 @@ def _journal(
 ) -> list[list[str]]:
     """Script the OOM journal probe and record the commands issued."""
     calls: list[list[str]] = []
+    if kills and not records:
+        # An old reload shows that reload lines can be read at all.
+        records = (_reloaded(DAEMON_START),)
     output = "\n".join([*(_record(kill) for kill in kills), *records])
 
     def probe(argv: list[str], _timeout: float) -> tuple[int, str, bool]:

@@ -101,6 +101,19 @@ def test_the_start_of_a_reload_does_not_discredit_a_notice(
     )
 
 
+def test_without_a_reload_record_a_notice_cannot_be_judged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """No line from the reload function may only mean that it was renamed.
+
+    The notice could then be a repeat, so the row says that it cannot tell
+    and neither names a kill nor rules one out.
+    """
+    crash = _utc(8, 12, 0)
+    row = _row(monkeypatch, tmp_path, crash, _record(crash - 3))
+    assert "13:00 signal; OOM journal cannot tell: no reload record)" in row, row
+
+
 def test_another_units_notice_is_not_this_units_kill(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

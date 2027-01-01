@@ -95,8 +95,9 @@ def _journal_kills(timeout: float) -> tuple[list[float], str]:
     -------
     tuple[list[float], str]
         Kill times, and the journal's gap: ``""``, ``unavailable`` when the
-        probe failed, or ``incomplete`` when it returned as many records as it
-        may, so older ones may be missing.
+        probe failed, ``cannot tell: no reload record`` when there are notices
+        but nothing shows that reload lines can be read, or ``incomplete`` when
+        it returned as many records as it may, so older ones may be missing.
     """
     output = activity_api.journal_output(command_api.LODY_OOM_JOURNAL, timeout)
     if output is None:
@@ -104,20 +105,25 @@ def _journal_kills(timeout: float) -> tuple[list[float], str]:
     lines = output.splitlines()
     records = [record for line in lines if (record := _journal_record(line))]
     is_full = len(lines) >= command_api.LODY_OOM_RECORDS
+    notices = [
+        stamp
+        for stamp, message, unit in records
+        if unit == command_api.UNITS[0] and "killed by the OOM killer" in message
+    ]
+    # Every other record comes from the function that logs reloads, which is
+    # matched by an internal name. With none, a notice may be a repeat.
+    if notices and not any(
+        message.startswith("Reloading") for _, message, _ in records
+    ):
+        return [], "cannot tell: no reload record"
+    finished = [
+        stamp
+        for stamp, message, _ in records
+        if message.startswith("Reloading finished")
+    ]
+    oldest = min((stamp for stamp, _, _ in records), default=-math.inf)
     kills = restarts_api.genuine_kills(
-        [
-            stamp
-            for stamp, message, unit in records
-            if unit == command_api.UNITS[0] and "killed by the OOM killer" in message
-        ],
-        [
-            stamp
-            for stamp, message, _ in records
-            if message.startswith("Reloading finished")
-        ],
-        min((stamp for stamp, _, _ in records), default=-math.inf)
-        if is_full
-        else -math.inf,
+        notices, finished, oldest if is_full else -math.inf
     )
     return kills, "incomplete" if is_full else ""
 
