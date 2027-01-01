@@ -5,8 +5,11 @@ worker, whether it ran as long as the daemon, why it restarted, and whether
 the two outputs agree.
 """
 
+import gzip
+import os
 import time
 import typing as typ
+from unittest import mock
 
 import pytest
 from test_sysdoctor_lody_instance import (
@@ -15,6 +18,7 @@ from test_sysdoctor_lody_instance import (
     HEAP,
     NOW,
     STARTED,
+    TICKS,
     UNIT,
     _journal,
     _line,
@@ -214,6 +218,59 @@ def test_an_observation_reads_only_what_it_is_given(
     causes = [item.cause for item in observed.restarts or ()]
     assert causes == [events_api.Cause.OOM_KILL], "read"
     assert asked == [command_api.LODY_OOM_JOURNAL], "one read, through the reader"
+
+
+def _state(*roots: Path) -> dict[str, tuple[str, int, bytes, int]]:
+    """Record every entry's kind, size, contents and modification time."""
+    found = {}
+    for path in (entry for root in roots for entry in (root, *root.rglob("*"))):
+        status = path.lstat()
+        if path.is_symlink():
+            kind, content = "link", os.fsencode(path.readlink())
+        elif path.is_dir():
+            kind, content = "directory", b""
+        else:
+            kind, content = "file", path.read_bytes()
+        found[str(path)] = (kind, status.st_size, content, status.st_mtime_ns)
+    return found
+
+
+def test_observing_changes_nothing_that_it_reads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The logs, process tree and cgroup are as they were, and only reads ran."""
+    crash = _utc(8, 12, 0)
+    _logs(tmp_path, _line(crash, CRASH.format("signal")))
+    logs = tmp_path / ".lody" / "logs"
+    older = _line(_utc(8, 9, 0), CRASH.format("1"))
+    (logs / "2026-12-07.log.gz").write_bytes(gzip.compress(older.encode()))
+    proc = _tree(tmp_path)
+    cgroup = tmp_path / "cgroup"
+    cgroup.mkdir()
+    (cgroup / "memory.events").write_text("oom_kill 2\n", encoding="utf-8")
+    monkeypatch.setattr(instance_api.unit_api, "cgroup", lambda _unit: cgroup)
+    asked: list[list[str]] = []
+
+    def read_journal(argv: list[str], _timeout: float) -> str:
+        """Record the read and return a kill."""
+        asked.append(argv)
+        return "\n".join((_reloaded(DAEMON_START), _record(crash - 2)))
+
+    monkeypatch.setattr(
+        command_api, "run_probe", mock.Mock(side_effect=AssertionError("ran"))
+    )
+    sources = instance_api.Sources(
+        instance_api.Processes(proc, TICKS), instance_api.Logs(logs), read_journal
+    )
+    before = _state(logs, proc, cgroup)
+
+    assert sources.counter.oom_kills(UNIT) == 2, "the cgroup was read"
+    observed = instance_api.observe(UNIT, 3, sources, instance_api.Moment(NOW))
+
+    assert observed.worker is not None, "the process tree was read"
+    assert observed.restarts, "the logs were read"
+    assert _state(logs, proc, cgroup) == before, "nothing was changed"
+    assert asked == [command_api.LODY_OOM_JOURNAL], "the one injected read"
 
 
 class _LocalTimeOnly:
