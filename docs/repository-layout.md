@@ -33,6 +33,7 @@ and `sysdoctor-cargo-cache` commands.
   the pure working, quiet, stale, finished, ended early, and history states.
 - `mold.py` samples mold linker activity.
 - `activity.py` reads log, indexing, and cleanup activity.
+- `log_stamps.py` reads the timestamp that leads a log line.
 - `lody.py`, `lody_worker.py`, `lody_logs.py`, and `lody_archive.py` measure the
   Lody daemon's memory, resolve its worker under the supervisor, and read its
   logs, including the tail of rotated archives.

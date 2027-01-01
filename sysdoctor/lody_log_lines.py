@@ -9,8 +9,8 @@ not mistaken for an event.
 
 import re
 
-import sysdoctor.activity as activity_api
 import sysdoctor.lody_events as events_api
+import sysdoctor.log_stamps as stamps_api
 
 _PREFIX = r"^\S+ \[[A-Z]+\] "
 _RUNNER = _PREFIX + r"\[daemon-runner\] (?:\[[^\]]*\] )*"
@@ -117,7 +117,7 @@ def read_events(text: str) -> list[events_api.Event]:
     """
     events = []
     for line in dict.fromkeys(text.splitlines()):
-        at = activity_api.line_timestamp(line)
+        at = stamps_api.line_timestamp(line)
         if at is not None and (event := _event(at, line)):
             events.append(event)
     return sorted(events, key=lambda event: event.at)

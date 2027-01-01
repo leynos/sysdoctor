@@ -17,6 +17,7 @@ import zlib
 from pathlib import Path
 
 import sysdoctor.command as command_api
+import sysdoctor.log_stamps as stamps_api
 
 LOG_BUDGET = 8 * 1024**2
 ACTIVITY_LOG_NAME = re.compile(r"\d{4}-\d{2}-\d{2}\.log(?:\.\d+)?(?:\.gz)?$")
@@ -64,7 +65,7 @@ class _SignalScan:
 
     def _add_line(self, line: str) -> None:
         """Count one line's signals when it is new and inside the window."""
-        stamp = line_timestamp(line)
+        stamp = stamps_api.line_timestamp(line)
         if stamp is None:
             return
         if stamp < self.cutoff or line in self.seen:
@@ -188,25 +189,6 @@ def log_chunk(path: Path) -> _LogChunk:
         stream.seek(max(0, size - LOG_BUDGET))
         data = stream.read(LOG_BUDGET)
     return _LogChunk(data.decode(errors="replace"), size > LOG_BUDGET)
-
-
-def line_timestamp(line: str) -> float | None:
-    """Read a log line's leading timestamp as epoch seconds.
-
-    Parameters
-    ----------
-    line : str
-        One log line.
-
-    Returns
-    -------
-    float | None
-        The parsed timestamp, or ``None`` when the line has none.
-    """
-    try:
-        return dt.datetime.fromisoformat(line[:24]).timestamp()
-    except ValueError:
-        return None
 
 
 def _has_indexing_marker(line: str) -> bool:
