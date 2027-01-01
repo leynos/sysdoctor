@@ -271,6 +271,20 @@ def test_the_local_day_spans_two_utc_dates(
     )
 
 
+def test_a_heap_restart_that_straddles_midnight_counts_today(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The restart happens when the new worker starts, not when announced."""
+    announced = _utc(7, 22, 59, 30)  # 23:59:30 on the 7th in the zone.
+    _logs(monkeypatch, tmp_path, _line(announced, HEAP), name="2026-12-07")
+    logs = tmp_path / ".lody" / "logs"
+    os.utime(logs / "2026-12-07.log", (announced, announced))
+    (logs / "2026-12-08.log").write_text(_line(_utc(7, 23, 0, 30), STARTED) + "\n")
+    _journal(monkeypatch)
+    row = instance_api.render(_observe(_tree(tmp_path)))
+    assert "(1 restart today: 00:00 heap budget)" in row, row
+
+
 def test_only_the_latest_restarts_are_listed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

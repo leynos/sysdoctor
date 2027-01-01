@@ -24,6 +24,8 @@ import sysdoctor.units as unit_api
 
 # A worker this close to the daemon's own start was launched with it.
 LAUNCH_SECONDS = 60.0
+# How long before midnight a planned restart may have been announced.
+ANNOUNCE_SECONDS = 3600.0
 # Restarts whose times the row lists; the count covers the whole day.
 LISTED_RESTARTS = 3
 STAMP_FORMAT = "%a %Y-%m-%d %H:%M:%S %Z"
@@ -144,7 +146,7 @@ def _with_restarts(
         be read.
     """
     since = _midnight(time.time())
-    logs = scan_api.restart_lines(since)
+    logs = scan_api.restart_lines(since - ANNOUNCE_SECONDS)
     if logs.failed and not logs.read:
         return dataclasses.replace(instance, restarts=None)
     found = restarts_api.parse_restarts(logs.text, since)

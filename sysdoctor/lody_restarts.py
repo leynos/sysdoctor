@@ -114,8 +114,9 @@ def parse_restarts(text: str, since: float) -> list[Restart]:
     """Find the restarts that Lody's log lines record.
 
     A planned heap-budget restart counts once, however often it is announced
-    and whether or not the runner also reports the exit as a crash. An
-    announcement that no new worker has followed yet is not a restart.
+    and whether or not the runner also reports the exit as a crash; it is dated
+    by that crash, or by the new worker's start. An announcement that no new
+    worker has followed yet is not a restart.
 
     Parameters
     ----------
@@ -148,7 +149,7 @@ def parse_restarts(text: str, since: float) -> list[Restart]:
         elif PLANNED.match(line):
             announced = stamp if announced is None else announced
         elif announced is not None and STARTED.match(line):
-            restarts.append(Restart(announced, HEAP_BUDGET))
+            restarts.append(Restart(stamp, HEAP_BUDGET))
             announced = None
     return [restart for restart in restarts if restart.at >= since]
 

@@ -175,7 +175,21 @@ def test_the_oom_window_runs_from_the_first_counter_read_to_the_second(
     window: tuple[float, float] | None,
 ) -> None:
     """Attribution gets both ends of the window, and only when the count rose."""
+    real_observation = dashboard_api._lody_instance
+    _stub_probes(monkeypatch)
+    monkeypatch.setattr(dashboard_api, "_lody_instance", real_observation)
     seen: list[tuple[float, float] | None] = []
+    counts = iter([1, after])
+    clock = [100.0]
+
+    def read_counter(_unit: dict[str, str]) -> int:
+        """Return the next scripted count."""
+        return next(counts)
+
+    def sample(_seconds: float) -> str:
+        """Let the sampling window take a minute."""
+        clock[0] = 160.0
+        return ""
 
     def observe(
         _unit: dict[str, str],
@@ -186,8 +200,10 @@ def test_the_oom_window_runs_from_the_first_counter_read_to_the_second(
         seen.append(rose_during)
         return _INSTANCE
 
-    monkeypatch.setattr(dashboard_api.instance_api, "oom_kills", lambda _unit: after)
+    monkeypatch.setattr(dashboard_api.instance_api, "oom_kills", read_counter)
     monkeypatch.setattr(dashboard_api.instance_api, "observe", observe)
-    monkeypatch.setattr(dashboard_api.time, "time", lambda: 160.0)
-    dashboard_api._lody_instance({}, 1.0, (100.0, 1))
-    assert seen == [window], "the window ends when the counter is read again"
+    monkeypatch.setattr(dashboard_api.mold_api, "mold_sample", sample)
+    monkeypatch.setattr(dashboard_api.time, "time", lambda: clock[0])
+    args = argparse.Namespace(sample=0.05, timeout=1.0, log_window=5.0)
+    dashboard_api.dashboard(args, {}, {"assessments": {}})
+    assert seen == [window], "the window brackets the dashboard's sample"
