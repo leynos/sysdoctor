@@ -9,7 +9,6 @@ runs. Each command is a stub in a directory that is the command's whole
 probes the real service managers, journals or process table.
 """
 
-import os
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs the installed console script against stubs.
 import sys
 from pathlib import Path
@@ -84,21 +83,38 @@ def lody_without_a_map(host: Path) -> None:
     add_command(host, "systemctl", f"printf '{unit}'")
 
 
+@given("a caller whose own Cargo home holds cache locks")
+def caller_with_cargo_locks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Plant lock files where the caller's ``CARGO_HOME`` points."""
+    cargo_home = tmp_path / "callers-cargo"
+    cargo_home.mkdir()
+    for name in (".package-cache", ".package-cache-mutate"):
+        (cargo_home / name).touch()
+    monkeypatch.setenv("CARGO_HOME", str(cargo_home))
+
+
 @when("the installed sysdoctor command runs", target_fixture="completed")
 def run_command(
     host: Path, procfs: Path, tmp_path: Path
 ) -> subprocess.CompletedProcess[str]:
     """Run the console script with the stubs as its only commands.
 
+    The environment is built from nothing, so no variable of the caller's can
+    point the command or a companion at the real host.
+
     Returns
     -------
     subprocess.CompletedProcess[str]
         The finished process with its captured output.
     """
-    environment = os.environ | {"PATH": str(host), "HOME": str(tmp_path)}
-    environment["XDG_CACHE_HOME"] = str(tmp_path / "cache")
-    environment["PYTHONPATH"] = str(Path(__file__).parent / "procfs_redirect")
-    environment["TEST_PROCFS_ROOT"] = str(procfs)
+    environment = {
+        "PATH": str(host),
+        "HOME": str(tmp_path),
+        "CARGO_HOME": str(tmp_path / "cargo"),
+        "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        "PYTHONPATH": str(Path(__file__).parent / "procfs_redirect"),
+        "TEST_PROCFS_ROOT": str(procfs),
+    }
     script = Path(sys.executable).parent / "sysdoctor"
     return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - argv is a fixed list.
         [str(script), "--sample", "0.05", "--width", "400"],
