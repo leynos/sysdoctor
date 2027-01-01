@@ -192,3 +192,14 @@ def test_the_time_cap_is_measured_on_the_clock_given(tmp_path: Path) -> None:
     logs = tmp_path / ".lody" / "logs"
     found = scan_api.restart_lines(0.0, logs, lambda: next(readings))
     assert (found.truncated, found.text) == (True, ""), found
+
+
+def test_a_truncated_archive_still_gives_what_was_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A missing trailer loses the end of an archive, not the lines before it."""
+    crash = _line(_utc(8, 9, 0), CRASH.format("1"))
+    data = gzip.compress(f"{crash}\n".encode())[:-8]
+    _write(monkeypatch, tmp_path, "2026-12-08.log.gz", data)
+    row = report_api.render(_observe(_tree(tmp_path)))
+    assert "(at least 1 restart today: 10:00 exit code 1)" in row, row

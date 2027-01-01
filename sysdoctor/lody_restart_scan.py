@@ -171,11 +171,15 @@ def restart_lines(
     for path in sorted(found.paths, key=_modified, reverse=True):
         if scan.is_spent:
             break
+        unread = scan.bytes_left
         try:
             _scan_file(path, scan)
         except archive_api.ARCHIVE_ERRORS:
             failed += 1
-            continue
-        read += 1
+            # What was read before the failure still says what it says.
+            if scan.bytes_left == unread:
+                continue
+        else:
+            read += 1
         newest = max(newest, _modified(path))
     return RestartLines("\n".join(scan.kept), read, failed, scan.is_spent, newest)
