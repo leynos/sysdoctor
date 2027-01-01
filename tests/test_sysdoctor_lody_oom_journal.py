@@ -118,7 +118,7 @@ def test_the_start_of_a_reload_does_not_discredit_a_notice(
         ),
         pytest.param(
             ((60, 3), None),
-            ("signal; OOM journal cannot tell: unavailable)", True),
+            ("signal; OOM journal cannot tell: reload check failed)", True),
             id="two-and-the-check-fails",
         ),
     ],
