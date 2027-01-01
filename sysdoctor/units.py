@@ -35,6 +35,12 @@ def gib(value: str | int | None) -> str:
 def timestamp(text: str) -> float | None:
     """Read a unit timestamp, which systemd prints in the local zone.
 
+    It depends on the host's time zone on purpose: systemd prints local time,
+    so the host's zone is the only one that reads the text back. The day's
+    start is injected into ``lody_instance`` because it decides which restarts
+    count, and a test must place that boundary. This is a fixed reading of
+    given text, which no caller would do any other way.
+
     Parameters
     ----------
     text : str
