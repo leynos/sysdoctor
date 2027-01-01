@@ -15,7 +15,7 @@ from pathlib import Path
 
 import sysdoctor.activity as activity_api
 import sysdoctor.command as command_api
-import sysdoctor.lody_logs as logs_api
+import sysdoctor.lody_restart_scan as scan_api
 import sysdoctor.lody_restarts as restarts_api
 import sysdoctor.lody_worker as worker_api
 import sysdoctor.procfs as procfs_api
@@ -119,7 +119,7 @@ def _with_restarts(
         be read.
     """
     since = _midnight(time.time())
-    logs = logs_api.log_text(since)
+    logs = scan_api.restart_lines(since)
     if logs.failed and not logs.read:
         return dataclasses.replace(instance, restarts=None)
     found = restarts_api.parse_restarts(logs.text, since)

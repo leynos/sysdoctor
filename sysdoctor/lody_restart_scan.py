@@ -1,0 +1,157 @@
+"""Stream the day's Lody logs for the lines that record restarts.
+
+A busy day's log is far larger than the budget the other Lody rows read, and a
+restart early in the day would fall outside it. This pass reads every log of
+the day line by line and keeps only the lines ``lody_restarts`` understands, so
+it holds little memory. It stops at a byte cap or a time cap, and says so.
+"""
+
+import dataclasses
+import gzip
+import time
+import typing as typ
+from pathlib import Path
+
+import sysdoctor.activity as activity_api
+import sysdoctor.lody_archive as archive_api
+import sysdoctor.lody_restarts as restarts_api
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+# Decompressed bytes and seconds allowed for one pass over the day.
+BYTE_CAP = 256 * 1024**2
+TIME_CAP_SECONDS = 10.0
+# The bytes kept of one line, and the matching lines kept from one pass.
+LINE_CAP = 64 * 1024
+KEPT_CAP = 50_000
+# Only these components write restart lines, so other lines are never decoded.
+MARKERS = (b"[daemon-runner]", b"[start]")
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RestartLines:
+    """The lines that may record restarts, and what the pass could not see.
+
+    ``failed`` counts logs that could not be read to their end. ``truncated``
+    says that a cap stopped the pass before it had read everything.
+    """
+
+    text: str
+    read: int = 0
+    failed: int = 0
+    truncated: bool = False
+
+
+@dataclasses.dataclass(slots=True)
+class _Pass:
+    """What one pass has kept, and how much it may still read."""
+
+    bytes_left: int
+    deadline: float
+    kept: list[str] = dataclasses.field(default_factory=list)
+    is_spent: bool = False
+
+    def allows(self, size: int) -> bool:
+        """Charge a read against the caps.
+
+        Returns
+        -------
+        bool
+            Whether the pass may use what was read and carry on.
+        """
+        self.bytes_left -= size
+        self.is_spent = (
+            self.is_spent
+            or self.bytes_left < 0
+            or len(self.kept) >= KEPT_CAP
+            or time.monotonic() > self.deadline
+        )
+        return not self.is_spent
+
+    def keep(self, raw: bytes) -> None:
+        """Keep a line if it records a crash, an announcement or a start."""
+        if not any(marker in raw for marker in MARKERS):
+            return
+        line = raw.decode(errors="replace").rstrip("\r\n")
+        if restarts_api.is_restart_line(line):
+            self.kept.append(line)
+
+
+def _lines(stream: typ.IO[bytes], scan: _Pass) -> cabc.Iterator[bytes]:
+    """Read lines of bounded length, without the NUL bytes Lody's logs can hold.
+
+    A long line, or a run of NUL bytes before one, is read in pieces, so that
+    memory stays bounded and the line's start survives.
+
+    Yields
+    ------
+    bytes
+        The first ``LINE_CAP`` bytes of each line that is not a NUL.
+    """
+    line = b""
+    while chunk := stream.readline(LINE_CAP):
+        if not scan.allows(len(chunk)):
+            return
+        line += chunk.replace(b"\0", b"")[: LINE_CAP - len(line)]
+        if chunk.endswith(b"\n"):
+            yield line
+            line = b""
+    yield line
+
+
+def _scan_file(path: Path, scan: _Pass) -> None:
+    """Keep the matching lines of one log or gzip archive."""
+    opener = gzip.open if path.suffix == ".gz" else Path.open
+    with opener(path, "rb") as stream:
+        for line in _lines(typ.cast("typ.IO[bytes]", stream), scan):
+            scan.keep(line)
+
+
+def _modified(path: Path) -> float:
+    """Order a log by its last write, putting one that cannot be dated last.
+
+    Returns
+    -------
+    float
+        The modification time, or zero.
+    """
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def restart_lines(since: float) -> RestartLines:
+    """Gather the restart lines from every log modified since a moment.
+
+    Parameters
+    ----------
+    since : float
+        Oldest modification time, as epoch seconds.
+
+    Returns
+    -------
+    RestartLines
+        The matching lines, and what was unreadable or beyond a cap. The newest
+        files are read first, so a cap loses the oldest.
+    """
+    try:
+        next((Path.home() / ".lody/logs").iterdir(), None)
+    except FileNotFoundError:
+        pass  # No log yet is a quiet worker, not a failure.
+    except OSError:
+        return RestartLines("", failed=1)
+    found = activity_api.scan_logs(since)
+    scan = _Pass(BYTE_CAP, time.monotonic() + TIME_CAP_SECONDS)
+    read, failed = 0, found.unreadable
+    for path in sorted(found.paths, key=_modified, reverse=True):
+        if scan.is_spent:
+            break
+        try:
+            _scan_file(path, scan)
+        except archive_api.ARCHIVE_ERRORS:
+            failed += 1
+            continue
+        read += 1
+    return RestartLines("\n".join(scan.kept), read, failed, scan.is_spent)

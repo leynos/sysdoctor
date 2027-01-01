@@ -230,8 +230,9 @@ The attribution rests on timing. An OOM kill of another process in the unit
 just before an unrelated crash would be read as its cause.
 `OOM journal unavailable` means that the journal could not be read, so a crash
 shown with its exit may have been a kill. Restarts come from `~/.lody/logs`:
-`at least` means that some log could not be read in full, and
-`restarts today unavailable` that none could be read.
+every log written today is read in full, however large, up to 256 MiB and 10
+seconds. `at least` means that a log could not be read or that one of those
+limits was reached, and `restarts today unavailable` that none could be read.
 
 In `--json`, `lody.daemon_started` and `lody.worker.started` are ISO 8601 times,
 `lody.worker.pid` is a process identifier, and `lody.worker.restarts` is a

@@ -225,6 +225,12 @@ kills from the unit journal and the rise of `memory.events` `oom_kill` across
 the dashboard's sample window. Only lines led by the writing component count,
 so quoted text in other log messages is not an event.
 
+`lody_restart_scan` reads the logs for that parser in its own pass. The shared
+8 MiB budget keeps only a log's newest part, which on a busy host hid the
+morning's restarts. The pass streams every log written today line by line,
+keeps only the matching lines, and stops at 256 MiB or 10 seconds, reading the
+newest files first.
+
 ### 6.2. Agent turns
 
 The Claude and Codex rows count turns from native lifecycle evidence, not from

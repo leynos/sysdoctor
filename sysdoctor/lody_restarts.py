@@ -86,6 +86,27 @@ def _stamped_lines(text: str) -> list[tuple[float, str]]:
     return sorted(stamped, key=operator.itemgetter(0))
 
 
+def is_restart_line(line: str) -> bool:
+    """Report whether a log line is one that ``parse_restarts`` reads.
+
+    Parameters
+    ----------
+    line : str
+        One log line.
+
+    Returns
+    -------
+    bool
+        Whether it records a crash, a planned restart or a worker start.
+
+    Examples
+    --------
+    >>> is_restart_line("2026-01-02T03:04:05.000Z [INFO] [agent] done")
+    False
+    """
+    return any(pattern.match(line) for pattern in (CRASH, PLANNED, STARTED))
+
+
 def parse_restarts(text: str, since: float) -> list[Restart]:
     """Find the restarts that Lody's log lines record.
 
