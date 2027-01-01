@@ -54,7 +54,8 @@ def test_a_rise_in_the_cgroup_counter_only_explains_crashes_near_its_window(
     _logs(tmp_path, _line(crash, CRASH.format("signal")))
     _journal(monkeypatch)
     observed = _observe(_tree(tmp_path, crash + 1), rose=window)
-    assert [item.cause for item in observed.restarts or ()] == [cause], (
+    words = [report_api.cause_words(item.cause) for item in observed.restarts or ()]
+    assert words == [cause], (
         "the counter covers only crashes that the window's kill could explain"
     )
 

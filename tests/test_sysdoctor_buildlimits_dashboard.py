@@ -67,7 +67,7 @@ def test_json_includes_the_same_buildlimits_snapshot_as_the_assessments(
 ) -> None:
     """Expose numeric readiness and history freshness alongside the human rows."""
     snapshot = _snapshot()
-    observed = instance_api.Instance("unknown", worker=200)
+    observed = instance_api.Instance(worker=200)
     monkeypatch.setattr(sys, "argv", ["sysdoctor", "--json"])
     monkeypatch.setattr(cargo_snapshot_api, "cargo_cache_snapshot", lambda _timeout: {})
     monkeypatch.setattr(

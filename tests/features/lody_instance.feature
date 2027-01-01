@@ -27,3 +27,15 @@ Feature: Restarts of the Lody worker
     And there is no log for today
     When the dashboard command prints JSON
     Then the lody object gives null restarts and does not call them complete
+
+  Scenario: A runner between workers is said to have none running
+    Given the daemon started this morning and its runner has no worker
+    And today's log records only a worker's start
+    When the dashboard command prints its table
+    Then the instance row says the worker is not running
+
+  Scenario: Repeated notices without any reload record name no kill
+    Given the daemon started this morning and its runner has a worker
+    And today's log records two crashes beside two notices and no reload record
+    When the dashboard command prints its table
+    Then the instance row says the OOM journal cannot tell

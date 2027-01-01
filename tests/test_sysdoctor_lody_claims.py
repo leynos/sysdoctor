@@ -30,6 +30,7 @@ from test_sysdoctor_lody_instance import (
 from test_sysdoctor_lody_runner import RUNNER_ARGV, RUNNER_PID, _process
 
 import sysdoctor.command as command_api
+import sysdoctor.lody_events as events_api
 import sysdoctor.lody_instance as instance_api
 import sysdoctor.lody_report as report_api
 import sysdoctor.lody_worker as worker_api
@@ -205,10 +206,11 @@ def test_an_observation_reads_only_what_it_is_given(
     monkeypatch.setattr(command_api, "run_probe", refuse)
     monkeypatch.setattr(instance_api, "time", _LocalTimeOnly(refuse))
     sources = instance_api.Sources(
-        NOW, _tree(tmp_path), tmp_path / ".lody" / "logs", read_journal
+        _tree(tmp_path), tmp_path / ".lody" / "logs", read_journal
     )
-    observed = instance_api.observe(UNIT, 3, sources)
-    assert [item.cause for item in observed.restarts or ()] == ["OOM kill"], "read"
+    observed = instance_api.observe(UNIT, 3, sources, instance_api.Moment(NOW))
+    causes = [item.cause for item in observed.restarts or ()]
+    assert causes == [events_api.Cause.OOM_KILL], "read"
     assert asked == [command_api.LODY_OOM_JOURNAL], "one read, through the reader"
 
 

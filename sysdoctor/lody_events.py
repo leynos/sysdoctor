@@ -6,6 +6,32 @@ This module is pure: it holds types only and imports nothing from
 """
 
 import dataclasses
+import enum
+
+
+class Cause(enum.Enum):
+    """Why a worker was replaced, when no exit status says it."""
+
+    OOM_KILL = enum.auto()
+    HEAP_BUDGET = enum.auto()
+    OOM_DURING_HEAP = enum.auto()
+    REMOTE_RESTART = enum.auto()
+    V8_EXHAUSTED = enum.auto()
+    UNKNOWN = enum.auto()
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ExitCode:
+    """How the runner says a crashed worker ended.
+
+    ``value`` is an exit status in digits, or the word that the runner gives in
+    place of one, such as ``signal``.
+    """
+
+    value: str
+
+
+type ExitCause = Cause | ExitCode
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -46,7 +72,7 @@ class WorkerExited:
     """
 
     at: float
-    cause: str
+    cause: ExitCause
     repeat_key: str = ""
 
 

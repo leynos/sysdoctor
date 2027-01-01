@@ -18,6 +18,7 @@ from pytest_bdd import given, parsers, scenarios, then, when
 from test_sysdoctor_lody_instance import (
     CRASH,
     NOW,
+    SPAWNED,
     STARTED,
     _line,
     _logs,
@@ -32,6 +33,7 @@ from test_sysdoctor_lody_runner import RUNNER_PID, WORKER_PID
 
 import sysdoctor.command as command_api
 import sysdoctor.dashboard as dashboard_api
+import sysdoctor.lody_instance as instance_api
 import sysdoctor.procfs as procfs_api
 import sysdoctor.rows as rows_api
 
@@ -61,11 +63,14 @@ def host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> types.SimpleNamespa
     journal: list[str] = []
 
     def probe(argv: list[str], _timeout: float) -> tuple[int, str, bool]:
-        """Answer the unit query and the journal read; refuse everything else."""
+        """Answer the unit query and the journal reads; refuse everything else."""
         if argv[:3] == ["systemctl", "--user", "show"]:
             return 0, UNIT_SHOWN, False
         if argv == command_api.LODY_OOM_JOURNAL:
             return 0, "\n".join(journal), False
+        if argv == command_api.LODY_RELOAD_CHECK:
+            # This boot holds no record of a reload.
+            return 0, "", False
         return 1, "", True
 
     real_read = procfs_api.read
@@ -108,6 +113,31 @@ def crash_and_kill(host: types.SimpleNamespace) -> None:
     host.journal.extend((_reloaded(DAEMON_STARTED), _record(CRASHED_AT - 2)))
 
 
+@given("the daemon started this morning and its runner has no worker")
+def idle_runner(host: types.SimpleNamespace) -> None:
+    """Build the runner alone, as between two workers."""
+    host.proc = _tree(host.home, None)
+
+
+@given("today's log records only a worker's start")
+def only_a_start(host: types.SimpleNamespace) -> None:
+    """Log the daemon's first worker and nothing after it."""
+    _logs(host.home, _line(DAEMON_STARTED + 1, STARTED))
+
+
+@given("today's log records two crashes beside two notices and no reload record")
+def two_notices(host: types.SimpleNamespace) -> None:
+    """Journal two notices that could each be a reload's repeat."""
+    again = CRASHED_AT + 60
+    _logs(
+        host.home,
+        _line(CRASHED_AT, CRASH.format("signal")),
+        _line(CRASHED_AT + 1, SPAWNED),
+        _line(again, CRASH.format("signal")),
+    )
+    host.journal.extend((_record(CRASHED_AT - 2), _record(again - 2)))
+
+
 @given("there is no log for today")
 def no_log(host: types.SimpleNamespace) -> None:
     """Leave the log directory empty."""
@@ -123,10 +153,10 @@ def _command(
     """Run ``sysdoctor`` wide enough that no row wraps."""
     argv = ["sysdoctor", "--sample", "0.05", "--width", "500", *options]
     monkeypatch.setattr(sys, "argv", argv)
-    edges = dashboard_api.Edges(
+    sources = instance_api.Sources(
         host.proc, host.home / ".lody" / "logs", clock=lambda: NOW
     )
-    assert dashboard_api.main(edges) == 0, "the command succeeds"
+    assert dashboard_api.main(sources) == 0, "the command succeeds"
     return capsys.readouterr().out
 
 
@@ -169,6 +199,20 @@ def row_counts(row: str, clock: str, cause: str) -> None:
 def row_unavailable(row: str) -> None:
     """No log is not the same as no restart."""
     assert "restarts today unavailable" in row, row
+
+
+@then("the instance row says the worker is not running")
+def row_idle(row: str) -> None:
+    """Keep the restart count beside the missing worker."""
+    assert "; worker not running (0 restarts today); " in row, row
+
+
+@then("the instance row says the OOM journal cannot tell")
+def row_cannot_tell(row: str) -> None:
+    """Show the crashes as reported, and why no kill is named."""
+    gap = "OOM journal cannot tell: no reload record"
+    assert f"13:00 signal, 13:01 signal; {gap})" in row, row
+    assert "OOM kill" not in row, row
 
 
 @then("the lody object gives the daemon's start and the worker")
@@ -214,10 +258,10 @@ def test_the_whole_table_at_the_default_width(
     monkeypatch.setattr(os, "get_terminal_size", _no_terminal)
     monkeypatch.setattr(os, "cpu_count", lambda: 8)
     monkeypatch.setattr(sys, "argv", ["sysdoctor", "--sample", "0.05"])
-    edges = dashboard_api.Edges(
+    sources = instance_api.Sources(
         host.proc, host.home / ".lody" / "logs", clock=lambda: NOW
     )
-    assert dashboard_api.main(edges) == 0, "the command succeeds"
+    assert dashboard_api.main(sources) == 0, "the command succeeds"
     # The heading carries the moment of the run, which no fixture fixes.
     _heading, table = capsys.readouterr().out.split("\n", 1)
     assert table == snapshot, "the dashboard wraps at the default width"

@@ -9,6 +9,7 @@ import pytest
 
 import sysdoctor.command as command_api
 import sysdoctor.dashboard as dashboard_api
+import sysdoctor.lody_events as events_api
 import sysdoctor.lody_instance as instance_api
 import sysdoctor.lody_restarts as restarts_api
 import sysdoctor.rows as rows_api
@@ -17,7 +18,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 OTHER = "/srv"
-_INSTANCE = instance_api.Instance("unknown")
+_INSTANCE = instance_api.Instance()
 LODY_LABELS = ["Lody", "Lody memory", "Lody log signals", "Lody instance"]
 
 
@@ -119,7 +120,7 @@ def test_the_dashboard_places_every_lody_row_straight_after_the_host_rows(
     _stub_probes(monkeypatch)
     args = argparse.Namespace(sample=0.05, timeout=1.0, log_window=5.0)
     rows, lody = dashboard_api.dashboard(
-        args, {}, {"assessments": {"Compile admission": "ok"}}, dashboard_api.Edges()
+        args, {}, {"assessments": {"Compile admission": "ok"}}, instance_api.Sources()
     )
     labels = [label for label, _ in rows]
     start = labels.index("Lody")
@@ -150,7 +151,7 @@ def test_the_lody_instance_row_reports_the_unit_start_time(
         instance_api.Instance(
             "Mon 2026-11-23 10:00:00 UTC",
             worker=200,
-            restarts=(restarts_api.Restart(0.0, "heap budget"),),
+            restarts=(restarts_api.Restart(0.0, events_api.Cause.HEAP_BUDGET),),
         ),
     )
     rows = dict(rows_api.lody_rows(inputs))
@@ -192,15 +193,15 @@ def test_the_oom_window_runs_from_the_first_counter_read_to_the_second(
         _unit: dict[str, str],
         _timeout: float,
         _sources: instance_api.Sources,
-        rose_during: tuple[float, float] | None,
+        moment: instance_api.Moment,
     ) -> instance_api.Instance:
         """Record the window the dashboard passes on."""
-        seen.append(rose_during)
+        seen.append(moment.rose_during)
         return _INSTANCE
 
     monkeypatch.setattr(dashboard_api.instance_api, "observe", observe)
     monkeypatch.setattr(dashboard_api.mold_api, "mold_sample", sample)
-    edges = dashboard_api.Edges(clock=lambda: clock[0], oom_kills=read_counter)
+    sources = instance_api.Sources(clock=lambda: clock[0], oom_kills=read_counter)
     args = argparse.Namespace(sample=0.05, timeout=1.0, log_window=5.0)
-    dashboard_api.dashboard(args, {}, {"assessments": {}}, edges)
+    dashboard_api.dashboard(args, {}, {"assessments": {}}, sources)
     assert seen == [window], "the window brackets the dashboard's sample"

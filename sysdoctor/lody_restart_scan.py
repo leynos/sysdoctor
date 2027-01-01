@@ -90,7 +90,9 @@ def _lines(stream: typ.IO[bytes], scan: _Pass) -> cabc.Iterator[bytes]:
     Yields
     ------
     bytes
-        The first ``LINE_CAP`` bytes of each line that is not a NUL.
+        Each line, its newline included, with the NUL bytes removed and then
+        cut to ``LINE_CAP``; and whatever follows the last newline, which may
+        be nothing. NUL bytes do not count towards the cap.
     """
     line = b""
     while chunk := stream.readline(LINE_CAP):

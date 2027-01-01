@@ -2,12 +2,14 @@
 
 ``observe`` gathers one bounded observation: the daemon's and worker's start
 times from procfs, today's restarts from Lody's logs, and OOM kills from the
-unit's journal and cgroup counter. The present time and where to read are
-passed in as ``Sources``. ``lody_report`` presents the result.
+unit's journal and cgroup counter. Where to read is passed in as ``Sources``
+and the time as a ``Moment``. ``lody_report`` words the result.
 """
 
 import dataclasses
+import enum
 import time
+import typing as typ
 from pathlib import Path
 
 import sysdoctor.activity as activity_api
@@ -20,46 +22,25 @@ import sysdoctor.lody_worker as worker_api
 import sysdoctor.procfs as procfs_api
 import sysdoctor.units as unit_api
 
-# How long before midnight a planned restart may have been announced.
-ANNOUNCE_SECONDS = 3600.0
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+
+class Problem(enum.Enum):
+    """Why there is no worker to name, when procfs has nothing to add."""
+
+    NOT_RUNNING = enum.auto()
+    UNIT_UNQUERIED = enum.auto()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class Sources:
-    """The present time, and where one observation reads from.
+class Unresolved:
+    """A worker that procfs could not name; ``note`` is the lookup's reason."""
 
-    ``now`` is the caller's reading of the clock. ``proc_root`` holds the
-    process tree, ``ticks`` is its clock ticks in a second, ``logs`` is Lody's
-    log directory and ``journal`` runs one journal command.
-    """
-
-    now: float
-    proc_root: Path = Path("/proc")
-    logs: Path = dataclasses.field(default_factory=scan_api.log_directory)
-    journal: journal_api.JournalReader = activity_api.journal_output
-    ticks: int = worker_api.CLOCK_TICKS
+    note: str
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class Instance:
-    """One observation of the daemon, its worker and today's restarts.
-
-    ``worker`` is ``None`` when no worker process was named; ``problem`` then
-    says why. ``restarts`` is ``None`` when the logs could not be read, and
-    ``is_partial`` marks a scan that may have missed some. ``journal_gap`` says
-    why the OOM journal's evidence is not whole. ``is_first_worker`` is set when
-    the worker is shown to be the one that the daemon launched.
-    """
-
-    started_text: str
-    daemon_started: float | None = None
-    worker: int | None = None
-    worker_started: float | None = None
-    problem: str = "worker not running"
-    restarts: tuple[restarts_api.Restart, ...] | None = ()
-    is_partial: bool = False
-    journal_gap: kills_api.JournalGap = kills_api.JournalGap.NONE
-    is_first_worker: bool = False
+type WorkerProblem = Problem | Unresolved
 
 
 def oom_kills(unit: dict[str, str]) -> int | None:
@@ -81,6 +62,60 @@ def oom_kills(unit: dict[str, str]) -> int | None:
     return procfs_api.fields(procfs_api.read(path / "memory.events")).get("oom_kill")
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class Sources:
+    """Everything one observation reads from this host.
+
+    ``proc_root`` holds the process tree and ``ticks`` is its clock ticks in a
+    second. ``logs`` is Lody's log directory, ``journal`` runs one journal
+    command, ``clock`` gives the time and ``oom_kills`` reads the unit cgroup's
+    counter.
+    """
+
+    proc_root: Path = Path("/proc")
+    logs: Path = dataclasses.field(default_factory=scan_api.log_directory)
+    journal: journal_api.JournalReader = activity_api.journal_output
+    ticks: int = worker_api.CLOCK_TICKS
+    clock: cabc.Callable[[], float] = time.time
+    oom_kills: cabc.Callable[[dict[str, str]], int | None] = oom_kills
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Moment:
+    """When an observation is made.
+
+    ``rose_during`` is the start and end of the sample window when the
+    cgroup's ``oom_kill`` counter rose during it.
+    """
+
+    now: float
+    rose_during: tuple[float, float] | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Instance:
+    """One observation of the daemon, its worker and today's restarts.
+
+    ``unit_started`` is the daemon's start as the unit prints it, empty when it
+    reports none. ``worker`` is ``None`` when no worker process was named;
+    ``problem`` then says why. ``restarts`` is ``None`` when the logs could not
+    be read, and ``is_partial`` marks a scan that may have missed some.
+    ``journal_gap`` says why the OOM journal's evidence is not whole.
+    ``is_first_worker`` is set when the evidence points to the worker that the
+    daemon launched.
+    """
+
+    unit_started: str = ""
+    daemon_started: float | None = None
+    worker: int | None = None
+    worker_started: float | None = None
+    problem: WorkerProblem = Problem.NOT_RUNNING
+    restarts: tuple[restarts_api.Restart, ...] | None = ()
+    is_partial: bool = False
+    journal_gap: kills_api.JournalGap = kills_api.JournalGap.NONE
+    is_first_worker: bool = False
+
+
 def _midnight(now: float) -> float:
     """Return the start of the local day holding ``now``.
 
@@ -94,10 +129,7 @@ def _midnight(now: float) -> float:
 
 
 def _with_restarts(
-    instance: Instance,
-    timeout: float,
-    rose_during: tuple[float, float] | None,
-    sources: Sources,
+    instance: Instance, timeout: float, sources: Sources, moment: Moment
 ) -> Instance:
     """Add today's restarts and their causes to an observation.
 
@@ -107,8 +139,8 @@ def _with_restarts(
         The observation, with ``restarts`` set to ``None`` when the logs cannot
         tell.
     """
-    since = _midnight(sources.now)
-    logs = scan_api.restart_lines(since - ANNOUNCE_SECONDS, sources.logs)
+    since = _midnight(moment.now)
+    logs = scan_api.restart_lines(restarts_api.read_from(since), sources.logs)
     seen = restarts_api.coverage(
         logs.newest, since, missed=bool(logs.failed or logs.truncated)
     )
@@ -124,7 +156,7 @@ def _with_restarts(
     )
     restarts = tuple(
         restarts_api.attribute(
-            found, restarts_api.OomEvidence(tuple(kills), rose_during)
+            found, restarts_api.OomEvidence(tuple(kills), moment.rose_during)
         )
     )
     is_whole = seen is restarts_api.Coverage.WHOLE
@@ -133,33 +165,13 @@ def _with_restarts(
         restarts=restarts,
         is_partial=not is_whole,
         journal_gap=gap,
-        is_first_worker=restarts_api.started_with_daemon(
+        is_first_worker=restarts_api.infers_first_worker(
             instance.daemon_started,
             instance.worker_started,
             restarts if is_whole else None,
             since,
         ),
     )
-
-
-def _unit_start(text: str) -> float | None:
-    """Read the unit's start, which systemd prints in the local zone.
-
-    Returns
-    -------
-    float | None
-        Epoch seconds, or ``None`` when the unit reports no start.
-    """
-    parts = text.split()
-    try:
-        _, day, clock, zone = parts
-        moment = time.strptime(f"{day} {clock}", "%Y-%m-%d %H:%M:%S")
-    except ValueError:
-        return None
-    # The zone's name settles the hour that a clock change repeats.
-    # Standard time wins where a zone has one name for both.
-    summer = {time.tzname[1]: 1, time.tzname[0]: 0}.get(zone, -1)
-    return time.mktime((*moment[:8], summer))
 
 
 def _with_processes(instance: Instance, main_pid: str, sources: Sources) -> Instance:
@@ -172,9 +184,7 @@ def _with_processes(instance: Instance, main_pid: str, sources: Sources) -> Inst
     """
     worker = worker_api.resolve_worker(main_pid, sources.proc_root)
     if worker.pid is None:
-        problem = (
-            "worker not running" if worker.missing else f"worker unknown: {worker.note}"
-        )
+        problem = Problem.NOT_RUNNING if worker.missing else Unresolved(worker.note)
         return dataclasses.replace(instance, problem=problem)
     return dataclasses.replace(
         instance,
@@ -198,10 +208,7 @@ def _is_running(state: str | None, pid: str) -> bool:
 
 
 def observe(
-    unit: dict[str, str],
-    timeout: float,
-    sources: Sources,
-    rose_during: tuple[float, float] | None = None,
+    unit: dict[str, str], timeout: float, sources: Sources, moment: Moment
 ) -> Instance:
     """Gather one observation of the Lody daemon and its worker.
 
@@ -212,10 +219,9 @@ def observe(
     timeout : float
         Journal probe budget in seconds.
     sources : Sources
-        The present time, and where to read from.
-    rose_during : tuple[float, float] | None
-        Start and end of the sample window when the cgroup's ``oom_kill``
-        counter rose during it.
+        Where to read from.
+    moment : Moment
+        The present time, and any rise of the OOM counter just seen.
 
     Returns
     -------
@@ -224,15 +230,14 @@ def observe(
 
     Examples
     --------
-    ``observe({"ActiveState": "failed"}, 3, Sources(time.time())).problem`` is
-    ``"worker not running"``.
+    ``observe({"ActiveState": "failed"}, 3, Sources(), Moment(now)).problem``
+    is ``Problem.NOT_RUNNING``.
     """
     started = unit.get("ExecMainStartTimestamp") or ""
-    instance = Instance(started or "unknown", daemon_started=_unit_start(started))
+    instance = Instance(started, daemon_started=unit_api.timestamp(started))
     if not unit.get("ActiveState"):
-        problem = "worker unknown: the unit could not be queried"
-        instance = dataclasses.replace(instance, problem=problem)
+        instance = dataclasses.replace(instance, problem=Problem.UNIT_UNQUERIED)
     pid = unit.get("MainPID", "")
     if _is_running(unit.get("ActiveState"), pid):
         instance = _with_processes(instance, pid, sources)
-    return _with_restarts(instance, timeout, rose_during, sources)
+    return _with_restarts(instance, timeout, sources, moment)

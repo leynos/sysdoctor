@@ -116,12 +116,12 @@ gone: the log signals are one of the `lody_rows`.
 
 `dashboard()` returns the rows and the one Lody observation they present;
 `main` turns that into the `lody` object of `--json`. `main` is the composition
-root: it supplies a `dashboard.Edges` with the process tree, the log directory,
-the journal reader, the clock and the cgroup counter reader, and `dashboard`
-passes them on, so a command-level test can supply its own. The dashboard reads
-the clock at each end of its sample window; the later reading is the
-observation's `now`. The result goes into `DashboardInputs.lody`, which
-`lody_rows` renders with `lody_report.render`.
+root: it supplies a `lody_instance.Sources` with the process tree, clock tick
+rate, log directory, journal reader, clock and cgroup counter reader, and
+`dashboard` passes it on, so a command-level test can supply its own. The
+dashboard reads the clock at each end of its sample window; the later reading
+is the observation's `Moment.now`. The result goes into `DashboardInputs.lody`,
+which `lody_rows` renders with `lody_report.render`.
 
 ## Lody restart reporting
 
@@ -129,23 +129,24 @@ Design section [6.1](design-doc.md#61-lody-memory) says what the row means. The
 modules split by what they may touch:
 
 - `lody_events.py` defines the events (`RunnerStarted`, `WorkerSpawned`,
-  `WorkerStarted`, `HeapRestartAnnounced` and `WorkerExited`).
-- `lody_restarts.py` holds the rules over them: `find_restarts`, `coverage`,
-  `started_with_daemon` and `attribute`. `lody_kills.py` says which journal
-  notices are kills (`needs_reload_check`, `weigh_journal`, `genuine_kills`)
-  and names any `JournalGap`. Neither reads a file, a clock or a log format.
-  Test them with typed values and explicit times.
+  `WorkerStarted`, `HeapRestartAnnounced` and `WorkerExited`) and why a worker
+  went: a `Cause`, or an `ExitCode` holding what the runner reported.
+- `lody_restarts.py` holds the rules over them: `find_restarts`, `read_from`,
+  `coverage`, `infers_first_worker` and `attribute`. `lody_kills.py` says which
+  journal notices are kills (`needs_reload_check`, `weigh_journal`,
+  `genuine_kills`) and names any `JournalGap`. Neither reads a file, a clock or
+  a log format. Test them with typed values and explicit times.
 - `lody_log_lines.py` is the only module that knows Lody's line forms.
   `read_events` turns log lines into those events.
 - `lody_restart_scan.py` streams the day's logs from the directory it is given,
   within byte, line and time caps, on the clock it is given.
 - `lody_journal.py` makes the journal reads through an injected `JournalReader`.
-- `lody_instance.py` observes. Its `Sources` carries `now`, `proc_root`, the
-  clock tick rate, the log directory and the journal reader; only `now` has no
-  default. Tests pass these rather than patching the clock or the home
-  directory.
-- `lody_report.py` presents an `Instance` as the row and as JSON, words its
-  journal gap, and probes nothing.
+- `lody_instance.py` observes. Its `Sources` holds everything it reads from and
+  its `Moment` the time; tests pass these rather than patching the clock or the
+  home directory. `Instance` holds values, never the row's words, and
+  `units.timestamp` reads the unit's printed start.
+- `lody_report.py` words an `Instance` as the row and as JSON, including every
+  cause, worker problem and journal gap, and probes nothing.
 
 `tests/features/lody_instance.feature` runs the whole command over fixtures.
 

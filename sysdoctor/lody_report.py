@@ -7,14 +7,28 @@ clock, and express its times in the local zone.
 import datetime as dt
 import typing as typ
 
+import sysdoctor.lody_events as events_api
+import sysdoctor.lody_instance as instance_api
 import sysdoctor.lody_kills as kills_api
-
-if typ.TYPE_CHECKING:
-    import sysdoctor.lody_instance as instance_api
 
 # Restarts whose times the row lists; the count covers the whole day.
 LISTED_RESTARTS = 3
 STAMP_FORMAT = "%a %Y-%m-%d %H:%M:%S %Z"
+# The words for each cause that is not an exit status, as issue and JSON name them.
+CAUSE_WORDS = {
+    events_api.Cause.OOM_KILL: "OOM kill",
+    events_api.Cause.HEAP_BUDGET: "heap budget",
+    events_api.Cause.OOM_DURING_HEAP: "OOM kill during heap restart",
+    events_api.Cause.REMOTE_RESTART: "remote restart",
+    events_api.Cause.V8_EXHAUSTED: "V8 heap exhausted",
+    events_api.Cause.UNKNOWN: "unknown",
+}
+PROBLEM_WORDS = {
+    instance_api.Problem.NOT_RUNNING: "worker not running",
+    instance_api.Problem.UNIT_UNQUERIED: (
+        "worker unknown: the unit could not be queried"
+    ),
+}
 # The words for each gap in the journal's evidence; a whole read has none.
 GAP_WORDS = {
     kills_api.JournalGap.UNAVAILABLE: "unavailable",
@@ -35,6 +49,43 @@ def _moment(stamp: float) -> dt.datetime:
     return dt.datetime.fromtimestamp(stamp, dt.UTC).astimezone()
 
 
+def cause_words(cause: events_api.ExitCause) -> str:
+    """Word why a worker was replaced.
+
+    Parameters
+    ----------
+    cause : sysdoctor.lody_events.ExitCause
+        A named cause, or how the runner says the worker ended.
+
+    Returns
+    -------
+    str
+        The words of the row and of JSON.
+
+    Examples
+    --------
+    >>> cause_words(events_api.ExitCode("137"))
+    'exit code 137'
+    """
+    if isinstance(cause, events_api.ExitCode):
+        value = cause.value
+        return f"exit code {value}" if value.isdigit() else value
+    return CAUSE_WORDS[cause]
+
+
+def _problem_words(problem: instance_api.WorkerProblem) -> str:
+    """Word why no worker is named.
+
+    Returns
+    -------
+    str
+        The worker phrase of the row.
+    """
+    if isinstance(problem, instance_api.Unresolved):
+        return f"worker unknown: {problem.note}"
+    return PROBLEM_WORDS[problem]
+
+
 def _worker_text(instance: instance_api.Instance) -> str:
     """Say when the worker started, or why none is named.
 
@@ -44,7 +95,7 @@ def _worker_text(instance: instance_api.Instance) -> str:
         The worker phrase of the row.
     """
     if instance.worker is None:
-        return instance.problem
+        return _problem_words(instance.problem)
     started = instance.worker_started
     if started is None:
         return "worker start time unavailable"
@@ -71,7 +122,7 @@ def _restarts_text(instance: instance_api.Instance) -> str:
     count = f"{'at least ' if instance.is_partial else ''}{len(restarts)}"
     noun = "restart" if len(restarts) == 1 else "restarts"
     listed = ", ".join(
-        f"{_moment(restart.at):%H:%M} {restart.cause}"
+        f"{_moment(restart.at):%H:%M} {cause_words(restart.cause)}"
         for restart in restarts[-LISTED_RESTARTS:]
     )
     words = GAP_WORDS.get(instance.journal_gap)
@@ -95,11 +146,11 @@ def render(instance: instance_api.Instance) -> str:
     Examples
     --------
     >>> from sysdoctor.lody_instance import Instance
-    >>> render(Instance("unknown")).split("; ")[:2]
+    >>> render(Instance()).split("; ")[:2]
     ['daemon started unknown', 'worker not running']
     """
     return (
-        f"daemon started {instance.started_text}; "
+        f"daemon started {instance.unit_started or 'unknown'}; "
         f"{_worker_text(instance)}{_restarts_text(instance)}; "
         "limit events are cumulative for the current cgroup, not rates"
     )
@@ -134,7 +185,7 @@ def as_json(instance: instance_api.Instance) -> dict[str, typ.Any]:
     Examples
     --------
     >>> from sysdoctor.lody_instance import Instance
-    >>> as_json(Instance("unknown"))["worker"]["restarts"]
+    >>> as_json(Instance())["worker"]["restarts"]
     []
     """
     restarts = instance.restarts
@@ -146,7 +197,10 @@ def as_json(instance: instance_api.Instance) -> dict[str, typ.Any]:
             "started": _iso(instance.worker_started),
             "restarts": None
             if restarts is None
-            else [{"at": _iso(item.at), "cause": item.cause} for item in restarts],
+            else [
+                {"at": _iso(item.at), "cause": cause_words(item.cause)}
+                for item in restarts
+            ],
             "restarts_complete": restarts is not None and not instance.is_partial,
         },
     }

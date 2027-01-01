@@ -147,9 +147,9 @@ def _tree(tmp_path: Path, worker_start: float | None = DAEMON_START) -> Path:
 
 
 def _sources(proc: Path) -> instance_api.Sources:
-    """Read at the fixed present, from a fake procfs and the logs beside it."""
+    """Read from a fake procfs and the logs beside it."""
     logs = proc.parent / ".lody" / "logs"
-    return instance_api.Sources(NOW, proc, logs, ticks=TICKS)
+    return instance_api.Sources(proc, logs, ticks=TICKS)
 
 
 def _observe(
@@ -158,7 +158,7 @@ def _observe(
     unit: dict[str, str] = UNIT,
 ) -> instance_api.Instance:
     """Observe the running unit against a fake procfs."""
-    return instance_api.observe(unit, 3, _sources(proc), rose)
+    return instance_api.observe(unit, 3, _sources(proc), instance_api.Moment(NOW, rose))
 
 
 def test_a_worker_launched_with_the_daemon_is_said_to_be(
@@ -346,12 +346,15 @@ def test_an_inactive_unit_has_no_worker(
     _logs(tmp_path)
     _journal(monkeypatch)
     observed = instance_api.observe(
-        {"ActiveState": "failed"}, 3, _sources(tmp_path / "proc")
+        {"ActiveState": "failed"},
+        3,
+        _sources(tmp_path / "proc"),
+        instance_api.Moment(NOW),
     )
     assert report_api.as_json(observed)["daemon_started"] is None, (
         "no process, so no measured start"
     )
-    assert observed.problem == "worker not running", "nothing runs"
+    assert observed.problem is instance_api.Problem.NOT_RUNNING, "nothing runs"
 
 
 def test_the_row_and_json_shape_are_stable(
@@ -386,7 +389,9 @@ def test_a_failed_unit_query_does_not_claim_the_worker_stopped(
     """Without unit properties nothing is known about the worker."""
     _logs(tmp_path)
     _journal(monkeypatch)
-    observed = instance_api.observe({}, 3, _sources(tmp_path / "proc"))
-    assert observed.problem == "worker unknown: the unit could not be queried", (
+    observed = instance_api.observe(
+        {}, 3, _sources(tmp_path / "proc"), instance_api.Moment(NOW)
+    )
+    assert observed.problem is instance_api.Problem.UNIT_UNQUERIED, (
         "a failed query is not an observed absence"
     )

@@ -5,6 +5,7 @@ It reads procfs and cgroup files only; the manager probes live in
 ``sysdoctor.host``.
 """
 
+import time
 from pathlib import Path
 
 import sysdoctor.procfs as procfs_api
@@ -29,6 +30,36 @@ def gib(value: str | int | None) -> str:
     if text.isdigit():
         return f"{int(text) / GIB:.1f} GiB"
     return "unlimited" if text == "infinity" else "unknown"
+
+
+def timestamp(text: str) -> float | None:
+    """Read a unit timestamp, which systemd prints in the local zone.
+
+    Parameters
+    ----------
+    text : str
+        A property such as ``ExecMainStartTimestamp``.
+
+    Returns
+    -------
+    float | None
+        Epoch seconds, or ``None`` when the property holds no time.
+
+    Examples
+    --------
+    >>> timestamp("") is None
+    True
+    """
+    parts = text.split()
+    try:
+        _, day, clock, zone = parts
+        moment = time.strptime(f"{day} {clock}", "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    # The zone's name settles the hour that a clock change repeats.
+    # Standard time wins where a zone has one name for both.
+    summer = {time.tzname[1]: 1, time.tzname[0]: 0}.get(zone, -1)
+    return time.mktime((*moment[:8], summer))
 
 
 def cgroup(unit: dict[str, str]) -> Path | None:

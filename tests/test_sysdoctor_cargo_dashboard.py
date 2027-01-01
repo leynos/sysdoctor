@@ -62,7 +62,7 @@ def test_json_retains_structured_cargo_snapshot(
         "dashboard",
         lambda _args, current, _limits, _edges: (
             [("Cargo cache", companions_api.cargo_locks(current))],
-            instance_api.Instance("unknown"),
+            instance_api.Instance(),
         ),
     )
     assert dashboard_api.main() == 0, "JSON rendering must succeed without host probes"

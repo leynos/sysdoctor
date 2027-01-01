@@ -213,10 +213,11 @@ not rates
 
 `worker started with the daemon` is used only when the daemon started today,
 the worker started within a minute of it, and a complete scan of today's logs
-shows no restart since. Otherwise the row gives the worker's start time.
-`0 restarts today` follows a complete scan that found none.
-`worker not running` means that no worker exists: the unit is not active, or
-its runner has none because it is between restarts or has given up.
+shows no restart since. It is an inference from those times and from Lody's
+logs: the tool does not trace the process's lineage. Otherwise the row gives
+the worker's start time. `0 restarts today` follows a complete scan that found
+none. `worker not running` means that no worker exists: the unit is not active,
+or its runner has none because it is between restarts or has given up.
 `worker unknown` gives the reason why no process could be named, for example
 two candidates.
 

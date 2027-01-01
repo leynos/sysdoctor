@@ -20,18 +20,14 @@ import sysdoctor.lody_events as events_api
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-OOM_KILL = "OOM kill"
-HEAP_BUDGET = "heap budget"
-OOM_DURING_HEAP = "OOM kill during heap restart"
-REMOTE_RESTART = "remote restart"
-V8_EXHAUSTED = "V8 heap exhausted"
-UNKNOWN = "unknown"
 # A worker this close after the daemon's own start was launched with it.
 LAUNCH_SECONDS = 60.0
 # How long before a crash line the kernel's kill may be journalled, and how long
 # after it the service manager's note about that kill may still arrive.
 OOM_LEAD_SECONDS = 10.0
 OOM_LAG_SECONDS = 2.0
+# How long before midnight a planned restart may have been announced.
+ANNOUNCE_SECONDS = 3600.0
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -39,7 +35,7 @@ class Restart:
     """One restart of the worker: when it happened, in epoch seconds, and why."""
 
     at: float
-    cause: str
+    cause: events_api.ExitCause
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -90,13 +86,13 @@ class _History:
             case events_api.WorkerExited(at, cause, repeat_key):
                 self._exit(at, cause, repeat_key)
 
-    def _exit(self, at: float, cause: str, repeat_key: str) -> None:
+    def _exit(self, at: float, cause: events_api.ExitCause, repeat_key: str) -> None:
         """Count an exit that the runner reports, unless it is a repeat."""
         if repeat_key and repeat_key == self.last_key:
             return
         # The runner writes these once the old worker has gone.
         if self.is_heap_announced:
-            cause = HEAP_BUDGET
+            cause = events_api.Cause.HEAP_BUDGET
         self.found.append(Restart(at, cause))
         self.is_counted, self.last_key = True, repeat_key
         self.is_heap_announced = self.is_launching = False
@@ -106,9 +102,9 @@ class _History:
         age = None if self.launched is None else at - self.launched
         is_first = age is not None and 0 <= age <= LAUNCH_SECONDS
         if self.is_heap_announced:
-            self.found.append(Restart(at, HEAP_BUDGET))
+            self.found.append(Restart(at, events_api.Cause.HEAP_BUDGET))
         elif not (self.is_counted or self.is_launching or is_first):
-            self.found.append(Restart(at, UNKNOWN))
+            self.found.append(Restart(at, events_api.Cause.UNKNOWN))
         if age is not None and age >= 0:
             self.launched = None
         self.is_heap_announced = self.is_counted = self.is_launching = False
@@ -144,9 +140,9 @@ def find_restarts(
 
     Examples
     --------
-    >>> from sysdoctor.lody_events import WorkerExited
-    >>> find_restarts([WorkerExited(5.0, "signal")], 0.0)
-    [Restart(at=5.0, cause='signal')]
+    >>> from sysdoctor.lody_events import ExitCode, WorkerExited
+    >>> find_restarts([WorkerExited(5.0, ExitCode("signal"))], 0.0)
+    [Restart(at=5.0, cause=ExitCode(value='signal'))]
     """
     history = _History(launched)
     for event in sorted(events, key=operator.attrgetter("at")):
@@ -154,16 +150,41 @@ def find_restarts(
     return [restart for restart in history.found if restart.at >= since]
 
 
-def started_with_daemon(
+def read_from(day_start: float) -> float:
+    """Say how far back the logs must be read to count a day's restarts.
+
+    A heap restart announced just before midnight happens after it.
+
+    Parameters
+    ----------
+    day_start : float
+        Local midnight, from which the restarts are counted.
+
+    Returns
+    -------
+    float
+        The oldest moment a log may have been last written and still matter.
+
+    Examples
+    --------
+    >>> read_from(7200.0)
+    3600.0
+    """
+    return day_start - ANNOUNCE_SECONDS
+
+
+def infers_first_worker(
     daemon: float | None,
     worker: float | None,
     restarts: cabc.Sequence[Restart] | None,
     day_start: float,
 ) -> bool:
-    """Report whether this is still the worker that the daemon launched.
+    """Infer whether this is still the worker that the daemon launched.
 
-    Only a whole scan that covers the daemon's life can show it: one that
-    began before today, or restarts since, leave it unshown.
+    Nothing here traces the process's lineage. The inference rests on two
+    things: the worker started within ``LAUNCH_SECONDS`` of the daemon, and a
+    whole scan of the daemon's life records no restart since. A daemon that
+    began before today, or a scan that may have missed some, allows neither.
 
     Parameters
     ----------
@@ -179,11 +200,11 @@ def started_with_daemon(
     Returns
     -------
     bool
-        Whether the worker started with the daemon and was not replaced.
+        Whether the evidence points to the daemon's first worker.
 
     Examples
     --------
-    >>> started_with_daemon(100.0, 101.0, [], day_start=0.0)
+    >>> infers_first_worker(100.0, 101.0, [], day_start=0.0)
     True
     """
     if daemon is None or worker is None:
@@ -274,15 +295,20 @@ def attribute(restarts: list[Restart], evidence: OomEvidence) -> list[Restart]:
 
     Examples
     --------
-    >>> attribute([Restart(105.0, "signal")], OomEvidence(kills=(100.0,)))
-    [Restart(at=105.0, cause='OOM kill')]
+    >>> from sysdoctor.lody_events import ExitCode
+    >>> crash = Restart(105.0, ExitCode("signal"))
+    >>> attribute([crash], OomEvidence(kills=(100.0,)))[0].cause.name
+    'OOM_KILL'
     """
     return [
         Restart(
             restart.at,
-            OOM_DURING_HEAP if restart.cause == HEAP_BUDGET else OOM_KILL,
+            events_api.Cause.OOM_DURING_HEAP
+            if restart.cause is events_api.Cause.HEAP_BUDGET
+            else events_api.Cause.OOM_KILL,
         )
-        if restart.cause != REMOTE_RESTART and _was_oom(restart.at, evidence)
+        if restart.cause is not events_api.Cause.REMOTE_RESTART
+        and _was_oom(restart.at, evidence)
         else restart
         for restart in restarts
     ]

@@ -71,7 +71,8 @@ def _causes(*messages: str, launched: float | None = None) -> list[str]:
         _line(noon + 10 * number, message) for number, message in enumerate(messages)
     )
     events = lines_api.read_events(text)
-    return [item.cause for item in restarts_api.find_restarts(events, 0.0, launched)]
+    found = restarts_api.find_restarts(events, 0.0, launched)
+    return [report_api.cause_words(item.cause) for item in found]
 
 
 @pytest.mark.parametrize(

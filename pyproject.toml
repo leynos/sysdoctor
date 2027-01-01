@@ -624,6 +624,14 @@ reason = "Each behaviour module opens with the pytest-bdd imports and the helper
 members = ["sysdoctor/lody_report.py::as_json", "sysdoctor/lody_report.py::_restarts_text"]
 reason = "The row and the JSON object present the same restarts and journal gap for two readers; a shared helper would tie the row's wording to the JSON contract."
 
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_buildlimits_admission.py", "tests/test_sysdoctor_lody_scan_lines.py"]
+reason = "Both property modules open with the same test-library imports; their cases share no subject. See docs/developers-guide.md#lody-restart-test-duplication."
+
+[[tool.duplication_gate.allow]]
+members = ["sysdoctor/lody_events.py::Cause", "sysdoctor/lody_kills.py::JournalGap"]
+reason = "Two unrelated enumerations; each lists its own members, which is all that they share."
+
 # Skylos treats test-classified paths as entry points, so Vulture supplies
 # dead-helper detection there. Names collected by pytest are entry points;
 # their function bodies and all other definitions remain checked.

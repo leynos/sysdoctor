@@ -16,7 +16,7 @@ REPORT = "Worker crashed with exit code 1; retrying in 1s"
 
 def _crash(at: float) -> events_api.WorkerExited:
     """Report the same crash, in the runner's words, at this moment."""
-    return events_api.WorkerExited(at, "exit code 1", REPORT)
+    return events_api.WorkerExited(at, events_api.ExitCode("1"), REPORT)
 
 
 @pytest.mark.parametrize(
@@ -47,7 +47,7 @@ def test_events_are_read_in_the_order_they_happened() -> None:
     """Logs are read file by file, so the events may arrive out of order."""
     events = (_crash(12), events_api.HeapRestartAnnounced(10))
     assert restarts_api.find_restarts(events, 0.0) == [
-        restarts_api.Restart(12, restarts_api.HEAP_BUDGET)
+        restarts_api.Restart(12, events_api.Cause.HEAP_BUDGET)
     ], "the announcement came first"
 
 
@@ -62,13 +62,13 @@ def test_events_are_read_in_the_order_they_happened() -> None:
         pytest.param((DAEMON, DAEMON + 61), (), False, id="started-later"),
         pytest.param(
             (DAEMON, WORKER),
-            (restarts_api.Restart(DAEMON + 30, "signal"),),
+            (restarts_api.Restart(DAEMON + 30, events_api.Cause.UNKNOWN),),
             False,
             id="replaced-since",
         ),
         pytest.param(
             (DAEMON, WORKER),
-            (restarts_api.Restart(DAEMON - 30, "signal"),),
+            (restarts_api.Restart(DAEMON - 30, events_api.Cause.UNKNOWN),),
             True,
             id="only-the-daemon-before-was-replaced",
         ),
@@ -82,7 +82,7 @@ def test_the_first_worker_rule(
 ) -> None:
     """Every doubt leaves the worker's own start time to be shown."""
     daemon, worker = times
-    shown = restarts_api.started_with_daemon(daemon, worker, restarts, DAY)
+    shown = restarts_api.infers_first_worker(daemon, worker, restarts, DAY)
     assert shown is expected, (times, restarts)
 
 

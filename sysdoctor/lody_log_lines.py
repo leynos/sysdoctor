@@ -11,7 +11,6 @@ import re
 
 import sysdoctor.activity as activity_api
 import sysdoctor.lody_events as events_api
-import sysdoctor.lody_restarts as restarts_api
 
 _PREFIX = r"^\S+ \[[A-Z]+\] "
 _RUNNER = _PREFIX + r"\[daemon-runner\] (?:\[[^\]]*\] )*"
@@ -60,18 +59,18 @@ def is_restart_line(line: str) -> bool:
     return any(pattern.match(line) for pattern in patterns)
 
 
-def _exit_cause(code: str | None) -> str:
+def _exit_cause(code: str | None) -> events_api.ExitCause:
     """Name a crash by what the runner reported.
 
     Returns
     -------
-    str
-        ``exit code N`` for a status, the runner's word, such as ``signal``,
-        or that the V8 heap ran out, for which it names no code.
+    sysdoctor.lody_events.ExitCause
+        The exit status or the runner's word for it, or that the V8 heap ran
+        out, for which it names no code.
     """
     if code is None:
-        return restarts_api.V8_EXHAUSTED
-    return f"exit code {code}" if code.isdigit() else code
+        return events_api.Cause.V8_EXHAUSTED
+    return events_api.ExitCode(code)
 
 
 def _event(at: float, line: str) -> events_api.Event | None:
@@ -83,7 +82,7 @@ def _event(at: float, line: str) -> events_api.Event | None:
         The event, or ``None`` for a line that records none.
     """
     if REMOTE.match(line):
-        return events_api.WorkerExited(at, restarts_api.REMOTE_RESTART)
+        return events_api.WorkerExited(at, events_api.Cause.REMOTE_RESTART)
     if crash := CRASH.match(line):
         cause = _exit_cause(crash["code"])
         return events_api.WorkerExited(at, cause, crash["report"])
@@ -111,7 +110,7 @@ def read_events(text: str) -> list[events_api.Event]:
     ...     "Worker crashed with exit code 134; retrying in 1s"
     ... )
     >>> [event.cause for event in read_events(line)]
-    ['exit code 134']
+    [ExitCode(value='134')]
     """
     events = []
     for line in dict.fromkeys(text.splitlines()):

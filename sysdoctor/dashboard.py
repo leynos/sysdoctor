@@ -20,59 +20,34 @@ empty journal.
 """
 
 import argparse
-import dataclasses
 import datetime as dt
 import json
 import shutil
 import textwrap
-import time
-import typing as typ
 from pathlib import Path
 
-import sysdoctor.activity as activity_api
 import sysdoctor.buildlimits_snapshot as buildlimits_api
 import sysdoctor.cargo_snapshot as cargo_api
 import sysdoctor.command as command_api
 import sysdoctor.host as host_api
 import sysdoctor.lody_instance as instance_api
 import sysdoctor.lody_report as report_api
-import sysdoctor.lody_restart_scan as scan_api
 import sysdoctor.mold as mold_api
 import sysdoctor.procfs as procfs_api
 import sysdoctor.rows as rows_api
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
-    import sysdoctor.lody_journal as journal_api
 
 MIN_SAMPLE_SECONDS = 0.05
 MAX_SAMPLE_SECONDS = 10.0
 MAX_PROBE_TIMEOUT_SECONDS = 30.0
 MAX_LOG_WINDOW_MINUTES = 60.0
 MIN_TABLE_WIDTH = 40
-PROC_ROOT = Path("/proc")
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class Edges:
-    """What the Lody observation reads from this host, as ``main`` supplies it.
-
-    ``oom_kills`` reads the unit cgroup's counter and ``clock`` gives the time.
-    """
-
-    proc_root: Path = PROC_ROOT
-    logs: Path = dataclasses.field(default_factory=scan_api.log_directory)
-    journal: journal_api.JournalReader = activity_api.journal_output
-    clock: cabc.Callable[[], float] = time.time
-    oom_kills: cabc.Callable[[dict[str, str]], int | None] = instance_api.oom_kills
 
 
 def _lody_instance(
     unit: dict[str, str],
     timeout: float,
     window: tuple[float, int | None],
-    edges: Edges,
+    sources: instance_api.Sources,
 ) -> instance_api.Instance:
     """Observe the Lody instance, noting an OOM kill during the sample window.
 
@@ -82,18 +57,18 @@ def _lody_instance(
         The observation; the cgroup counter counts only when it rose.
     """
     since, before = window
-    after = edges.oom_kills(unit)
+    after = sources.oom_kills(unit)
     rose = before is not None and after is not None and after > before
-    now = edges.clock()
-    sources = instance_api.Sources(now, edges.proc_root, edges.logs, edges.journal)
-    return instance_api.observe(unit, timeout, sources, (since, now) if rose else None)
+    now = sources.clock()
+    moment = instance_api.Moment(now, (since, now) if rose else None)
+    return instance_api.observe(unit, timeout, sources, moment)
 
 
 def dashboard(
     args: argparse.Namespace,
     cargo_cache: dict,
     buildlimits: dict,
-    edges: Edges,
+    sources: instance_api.Sources,
 ) -> tuple[list[tuple[str, str]], instance_api.Instance]:
     """Gather one bounded snapshot, sampling CPU, swap and mold over one window.
 
@@ -105,7 +80,7 @@ def dashboard(
         Validated Cargo cache lock snapshot.
     buildlimits : dict
         Validated buildlimits snapshot.
-    edges : Edges
+    sources : sysdoctor.lody_instance.Sources
         What the Lody observation reads from the host.
 
     Returns
@@ -116,7 +91,7 @@ def dashboard(
     """
     units = host_api.services(args.timeout)
     lody_unit = units.get(command_api.UNITS[0], {})
-    window = (edges.clock(), edges.oom_kills(lody_unit))
+    window = (sources.clock(), sources.oom_kills(lody_unit))
     before = host_api.sample()
     mold = mold_api.mold_sample(args.sample)
     after = host_api.sample()
@@ -127,7 +102,7 @@ def dashboard(
         cargo_cache,
         buildlimits,
         mold,
-        _lody_instance(lody_unit, args.timeout, window, edges),
+        _lody_instance(lody_unit, args.timeout, window, sources),
     )
     rows = [
         rows_api.memory_row(memory),
@@ -247,12 +222,12 @@ def _print_table(
             print("─" * label_width + "   " + "─" * assessment_width)
 
 
-def main(edges: Edges | None = None) -> int:
+def main(sources: instance_api.Sources | None = None) -> int:
     """Render a watch-friendly table or machine-readable snapshot.
 
     Parameters
     ----------
-    edges : Edges | None
+    sources : sysdoctor.lody_instance.Sources | None
         What the Lody observation reads from, or ``None`` for this host.
 
     Returns
@@ -263,7 +238,9 @@ def main(edges: Edges | None = None) -> int:
     args = _arguments()
     cargo_cache = cargo_api.cargo_cache_snapshot(args.timeout)
     buildlimits = buildlimits_api.buildlimits_snapshot(args.timeout)
-    rows, lody = dashboard(args, cargo_cache, buildlimits, edges or Edges())
+    rows, lody = dashboard(
+        args, cargo_cache, buildlimits, sources or instance_api.Sources()
+    )
     timestamp = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     if args.json:
         print(
