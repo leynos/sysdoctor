@@ -264,7 +264,11 @@ large, up to 256 MiB, 10 seconds, 50,000 restart lines and 10,000 entries in
 the directory. The 10 seconds include listing it; if they pass before any log
 is read, the restarts are unavailable. `at least` means that a log could not be
 read or that one of those limits was reached; the times listed are then the
-latest of those seen, and newer restarts may be missing.
+latest of those seen, and newer restarts may be missing. A lower bound is
+certain: when the logs were only partly read, a worker start that no exit line
+reports is counted only if an earlier line of today, other than a spawn line,
+was read. Otherwise its worker may have gone before midnight, and the row can
+say `no restart seen today; Lody logs only partly read`.
 `restarts today unavailable` means that no log written today could be read, for
 example because the log directory is missing or nothing has been written since
 midnight.

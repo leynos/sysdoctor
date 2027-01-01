@@ -261,10 +261,15 @@ with the remote restart status instead, and that restart stays a
 probe gives up or its delay runs out, in whatever phase it is then in. So the
 same crash report with no spawn or start since is the same exit; a replacement
 that dies without a banner has its own spawn line, and counts. Without a log
-written today the restarts are unknown. `lody_restarts` also attributes OOM
-kills from the unit journal and the rise of `memory.events` `oom_kill` across
-the dashboard's sample window. Only lines led by the writing component count,
-so quoted text in other log messages is not an event.
+written today the restarts are unknown. A partial scan gives a lower bound,
+which must be certain. There, a start that no exit line reports, whether
+unexplained or announced as a heap restart, counts only after an earlier line
+of today that is not a spawn: its worker may have gone before midnight, with
+the crash in a line that was not read, and a spawn line may belong to the same
+replacement. `lody_restarts` also attributes OOM kills from the unit journal
+and the rise of `memory.events` `oom_kill` across the dashboard's sample
+window. Only lines led by the writing component count, so quoted text in other
+log messages is not an event.
 
 The journal evidence is the user manager's own notice that the kernel's OOM
 killer took a process of the unit. The manager writes that notice again as each

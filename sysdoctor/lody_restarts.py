@@ -60,10 +60,12 @@ class _History:
     an exit whose replacement has not started yet. ``waiting`` is the cause and
     delay of the last retry published, until another worker has been launched:
     the runner publishes a waiting retry again, in whatever phase it is then
-    in.
+    in. ``has_witness`` is set once a worker start that nothing reports an
+    exit for can be dated by its own line.
     """
 
     launched: float | None = None
+    has_witness: bool = True
     is_launching: bool = False
     is_heap_announced: bool = False
     is_counted: bool = False
@@ -117,17 +119,25 @@ class _History:
         """Count a worker start that is neither counted nor the daemon's own."""
         age = None if self.launched is None else at - self.launched
         is_first = age is not None and 0 <= age <= LAUNCH_SECONDS
+        cause = None
         if self.is_heap_announced:
-            self.found.append(Restart(at, events_api.Cause.HEAP_BUDGET))
+            cause = events_api.Cause.HEAP_BUDGET
         elif not (self.is_counted or self.is_launching or is_first):
-            self.found.append(Restart(at, events_api.Cause.UNKNOWN))
+            cause = events_api.Cause.UNKNOWN
+        # Without a witness the old worker may have gone before today.
+        if cause is not None and self.has_witness:
+            self.found.append(Restart(at, cause))
         if age is not None and age >= 0:
             self.launched = None
         self.is_heap_announced = self.is_counted = self.is_launching = False
 
 
 def find_restarts(
-    events: cabc.Iterable[events_api.Event], since: float, launched: float | None = None
+    events: cabc.Iterable[events_api.Event],
+    since: float,
+    launched: float | None = None,
+    *,
+    is_partial: bool = False,
 ) -> list[Restart]:
     """Find the restarts that these events record.
 
@@ -140,6 +150,11 @@ def find_restarts(
     worker start that nothing explains is one too, with an unknown cause,
     unless it is the first after the daemon's own start.
 
+    A lower bound must be certain. When lines may be missing, a start that no
+    exit line reports is counted only after an earlier line from ``since`` on:
+    its worker may have gone before then. A spawn line is no such witness,
+    because it may belong to the same replacement.
+
     Parameters
     ----------
     events : collections.abc.Iterable[sysdoctor.lody_events.Event]
@@ -149,6 +164,8 @@ def find_restarts(
     launched : float | None
         When the daemon started, which marks its first worker when the
         runner's own start is missing.
+    is_partial : bool
+        Whether some lines may not have been read.
 
     Returns
     -------
@@ -161,9 +178,11 @@ def find_restarts(
     >>> find_restarts([RetryPublished(5.0, ExitStatus(1), 4)], 0.0)
     [Restart(at=5.0, cause=ExitStatus(status=1))]
     """
-    history = _History(launched)
+    history = _History(launched, has_witness=not is_partial)
     for event in sorted(events, key=operator.attrgetter("at")):
         history.read(event)
+        if event.at >= since and not isinstance(event, events_api.WorkerSpawned):
+            history.has_witness = True
     return [restart for restart in history.found if restart.at >= since]
 
 

@@ -188,7 +188,12 @@ def _with_restarts(
     events = (
         [] if seen is restarts_api.Coverage.NONE else lines_api.read_events(logs.text)
     )
-    found = restarts_api.find_restarts(events, since, instance.daemon_started)
+    found = restarts_api.find_restarts(
+        events,
+        since,
+        instance.daemon_started,
+        is_partial=seen is restarts_api.Coverage.PARTIAL,
+    )
     kills, gap = (
         journal_api.kills(timeout, sources.journal)
         if found
