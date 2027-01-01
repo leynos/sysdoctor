@@ -27,6 +27,7 @@ dev = [
     "ty==0.0.56",
     "pytest-timeout",
     "pytest-xdist",
+    "pytest-bdd>=9,<10",
 ]
 
 [tool.ruff]
@@ -592,6 +593,8 @@ reason = "Imported test scenarios keep explicit arrangements and semantic assert
 # their function bodies and all other definitions remain checked.
 [tool.vulture]
 ignore_names = ["test_*", "pytestmark"]
+# pytest-bdd calls step functions through their decorators, never by name.
+ignore_decorators = ["@given", "@when", "@then"]
 min_confidence = 60
 
 [tool.mutmut]

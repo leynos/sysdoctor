@@ -181,13 +181,15 @@ high-water or drain counters are never presented as window deltas. Adapter
 metrics are self-reported, so direct-fallback counts are not cache-hit rates.
 
 Two live status shapes exist. `buildlimits` added the `admission` object in
-commit `71146489`, so supervisors installed from earlier source omit it.
-`buildlimits_probe.admission_section` returns the object when it is present,
-and otherwise tallies `groups[].state` and `queued` from the same document,
-which is what the producer's own counters summarize. It derives no readiness
-verdict. An unrecognized group state, or a group list whose length differs from
-`held`, leaves all group counts unknown rather than short, and a queue record
-without its `request` identifier leaves the queue length unknown.
+commit `71146489`, so supervisors installed from earlier source omit it. No
+release exists to map that commit to, and both it and its parent declare
+version 0.1.0, so the commit is the boundary; any later release will contain
+the object. `buildlimits_probe.admission_section` returns the object when it is
+present, and otherwise tallies `groups[].state` and `queued` from the same
+document, which is what the producer's own counters summarize. It derives no
+readiness verdict. An unrecognized group state, or a group list whose length
+differs from `held`, leaves all group counts unknown rather than short, and a
+queue record without its `request` identifier leaves the queue length unknown.
 
 `buildlimits_collect`, `buildlimits_probe`, and `buildlimits` are deliberately
 confined to this companion. They are not a shared diagnostic library, and

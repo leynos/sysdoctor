@@ -44,10 +44,12 @@ and `sysdoctor-cargo-cache` commands.
 
 ## Tests and documentation
 
-`tests/` holds the unit, property, snapshot, and process-boundary tests, plus
-the repository's automation tests. The build-limits report snapshot lives in
-`tests/__snapshots__/`. `docs/schemas/` holds the Cargo cache snapshot schema.
-`scripts/` and `.github/` retain the repository's generated automation.
+`tests/` holds the unit, property, snapshot, behavioural, and process-boundary
+tests, plus the repository's automation tests. Behavioural scenarios are in
+`tests/features/`, with their steps in `tests/`. The build-limits report
+snapshot lives in `tests/__snapshots__/`. `docs/schemas/` holds the Cargo cache
+snapshot schema. `scripts/` and `.github/` retain the repository's generated
+automation.
 
 Import provenance and validation conventions are recorded in the
 [developers' guide](developers-guide.md#source-import).

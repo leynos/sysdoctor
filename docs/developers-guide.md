@@ -47,6 +47,11 @@ Tests build synthetic procfs trees, journal replies, and cache directories in
 never exercised. Keep it that way: a test that reads the real `/proc`, journal,
 or cache is a defect.
 
+Use `pytest-bdd` for behaviour that an operator would describe as a scenario,
+such as what a command reports for a given host state. Feature files live in
+`tests/features/`, and their steps in a `test_*_behaviour.py` module in
+`tests/`. Unit and property tests remain plain `pytest` and Hypothesis.
+
 - Bound every loop and sample a bounded number of Hypothesis examples. The
   suite is run under a memory cap in constrained environments, for example
   `systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0 make test`.

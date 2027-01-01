@@ -160,21 +160,3 @@ def test_cli_throttles_failed_refreshes_and_keeps_prior_report(
     assert stat.S_IMODE(sandbox.cache.stat().st_mode) == 0o600, (
         "Persist cache data privately"
     )
-
-
-def test_an_older_status_document_is_counted_through_the_cli(tmp_path: Path) -> None:
-    """A supervisor without ``admission`` still yields counts in the printed row."""
-    sandbox = _sandbox(tmp_path)
-    legacy = {
-        "capacity": 4,
-        "held": 2,
-        "healthy": True,
-        "groups": [{"state": "running"}, {"state": "server-drain"}],
-        "queued": [{"request": 7}, {"request": 8}, {"request": 9}],
-    }
-    sandbox.status_file.write_text(json.dumps(legacy), encoding="utf-8")
-    snapshot = _invoke(sandbox.environment)
-    row = snapshot["assessments"]["Compile admission"]
-    assert "running 1, draining 0, server-drain 1, queued 3" in row, row
-    assert "n/a (readiness unavailable)" in row, "no readiness verdict is derived"
-    assert "admission" not in snapshot["live"]["data"], "live data stays as received"
