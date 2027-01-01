@@ -27,8 +27,8 @@ from test_sysdoctor_lody_instance import (
 
 import sysdoctor.command as command_api
 import sysdoctor.command_journals as journals_api
+import sysdoctor.lody_kills as kills_api
 import sysdoctor.lody_report as report_api
-import sysdoctor.lody_restarts as restarts_api
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -267,7 +267,7 @@ def _check_only_genuine_kills_remain(
 
 def test_any_mix_of_kills_and_reloads_keeps_only_the_genuine_kills() -> None:
     """A kill within a second after a reload cannot be told from its echo."""
-    _check_only_genuine_kills_remain(restarts_api.genuine_kills)
+    _check_only_genuine_kills_remain(kills_api.genuine_kills)
 
 
 def test_the_property_catches_a_filter_that_keeps_echoes() -> None:

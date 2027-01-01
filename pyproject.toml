@@ -620,6 +620,10 @@ reason = "Each module imports the shared synthetic Lody host helpers, the clock 
 members = ["tests/test_sysdoctor_lody_behaviour.py", "tests/test_sysdoctor_admission_behaviour.py"]
 reason = "Each behaviour module opens with the pytest-bdd imports and the helpers of the command it drives. See docs/developers-guide.md#lody-restart-test-duplication."
 
+[[tool.duplication_gate.allow]]
+members = ["sysdoctor/lody_report.py::as_json", "sysdoctor/lody_report.py::_restarts_text"]
+reason = "The row and the JSON object present the same restarts and journal gap for two readers; a shared helper would tie the row's wording to the JSON contract."
+
 # Skylos treats test-classified paths as entry points, so Vulture supplies
 # dead-helper detection there. Names collected by pytest are entry points;
 # their function bodies and all other definitions remain checked.

@@ -3,7 +3,6 @@
 import argparse
 import collections
 import os
-import types
 import typing as typ
 
 import pytest
@@ -111,9 +110,6 @@ def _stub_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rows_api, "disk_rows", lambda: [("Disk /", "free")])
     monkeypatch.setattr(rows_api, "pressure_text", lambda: "pressure")
     monkeypatch.setattr(dashboard_api, "_lody_instance", lambda *_args: _INSTANCE)
-    monkeypatch.setattr(
-        dashboard_api.report_api, "as_json", lambda _seen: {"daemon_started": None}
-    )
 
 
 def test_the_dashboard_places_every_lody_row_straight_after_the_host_rows(
@@ -123,7 +119,7 @@ def test_the_dashboard_places_every_lody_row_straight_after_the_host_rows(
     _stub_probes(monkeypatch)
     args = argparse.Namespace(sample=0.05, timeout=1.0, log_window=5.0)
     rows, lody = dashboard_api.dashboard(
-        args, {}, {"assessments": {"Compile admission": "ok"}}
+        args, {}, {"assessments": {"Compile admission": "ok"}}, dashboard_api.Edges()
     )
     labels = [label for label, _ in rows]
     start = labels.index("Lody")
@@ -133,7 +129,7 @@ def test_the_dashboard_places_every_lody_row_straight_after_the_host_rows(
     )
     assert labels[-2:] == ["Disk /", "Pressure metrics"], "disk and pressure close"
     assert dict(rows)["Lody log signals"] == "signals", "the probe feeds its row"
-    assert lody == {"daemon_started": None}, "the JSON facts come with the rows"
+    assert lody is _INSTANCE, "the observation comes with the rows"
 
 
 def test_the_lody_instance_row_reports_the_unit_start_time(
@@ -202,12 +198,9 @@ def test_the_oom_window_runs_from_the_first_counter_read_to_the_second(
         seen.append(rose_during)
         return _INSTANCE
 
-    monkeypatch.setattr(dashboard_api.instance_api, "oom_kills", read_counter)
     monkeypatch.setattr(dashboard_api.instance_api, "observe", observe)
     monkeypatch.setattr(dashboard_api.mold_api, "mold_sample", sample)
-    # The dashboard's own clock, not the ``time`` module that others share.
-    fixed = types.SimpleNamespace(time=lambda: clock[0])
-    monkeypatch.setattr(dashboard_api, "time", fixed)
+    edges = dashboard_api.Edges(clock=lambda: clock[0], oom_kills=read_counter)
     args = argparse.Namespace(sample=0.05, timeout=1.0, log_window=5.0)
-    dashboard_api.dashboard(args, {}, {"assessments": {}})
+    dashboard_api.dashboard(args, {}, {"assessments": {}}, edges)
     assert seen == [window], "the window brackets the dashboard's sample"

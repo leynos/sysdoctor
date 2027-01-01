@@ -23,7 +23,6 @@ import sysdoctor.command as command_api
 import sysdoctor.dashboard as dashboard_api
 import sysdoctor.lody_instance as instance_api
 import sysdoctor.lody_report as report_api
-import sysdoctor.lody_worker as worker_api
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -61,11 +60,10 @@ def restored_zone() -> cabc.Iterator[None]:
 
 @pytest.fixture
 def fixed_clock(restored_zone: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pin the zone and the tick rate."""
+    """Pin the zone."""
     del restored_zone  # Set up first, so that it is torn down last.
     monkeypatch.setenv("TZ", "CET-1")
     time.tzset()
-    monkeypatch.setattr(worker_api.os, "sysconf", lambda _name: TICKS)
 
 
 pytestmark = pytest.mark.usefixtures(fixed_clock.__name__)
@@ -150,7 +148,8 @@ def _tree(tmp_path: Path, worker_start: float | None = DAEMON_START) -> Path:
 
 def _sources(proc: Path) -> instance_api.Sources:
     """Read at the fixed present, from a fake procfs and the logs beside it."""
-    return instance_api.Sources(NOW, proc, proc.parent / ".lody" / "logs")
+    logs = proc.parent / ".lody" / "logs"
+    return instance_api.Sources(NOW, proc, logs, ticks=TICKS)
 
 
 def _observe(

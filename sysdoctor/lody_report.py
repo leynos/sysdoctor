@@ -7,12 +7,21 @@ clock, and express its times in the local zone.
 import datetime as dt
 import typing as typ
 
+import sysdoctor.lody_kills as kills_api
+
 if typ.TYPE_CHECKING:
     import sysdoctor.lody_instance as instance_api
 
 # Restarts whose times the row lists; the count covers the whole day.
 LISTED_RESTARTS = 3
 STAMP_FORMAT = "%a %Y-%m-%d %H:%M:%S %Z"
+# The words for each gap in the journal's evidence; a whole read has none.
+GAP_WORDS = {
+    kills_api.JournalGap.UNAVAILABLE: "unavailable",
+    kills_api.JournalGap.INCOMPLETE: "incomplete",
+    kills_api.JournalGap.CHECK_FAILED: "cannot tell: reload check failed",
+    kills_api.JournalGap.NO_RELOAD_RECORD: "cannot tell: no reload record",
+}
 
 
 def _moment(stamp: float) -> dt.datetime:
@@ -65,7 +74,8 @@ def _restarts_text(instance: instance_api.Instance) -> str:
         f"{_moment(restart.at):%H:%M} {restart.cause}"
         for restart in restarts[-LISTED_RESTARTS:]
     )
-    gap = f"; OOM journal {instance.journal_gap}" if instance.journal_gap else ""
+    words = GAP_WORDS.get(instance.journal_gap)
+    gap = f"; OOM journal {words}" if words else ""
     return f" ({count} {noun} today: {listed}{gap})"
 
 
@@ -130,7 +140,7 @@ def as_json(instance: instance_api.Instance) -> dict[str, typ.Any]:
     restarts = instance.restarts
     return {
         "daemon_started": _iso(instance.daemon_started),
-        "oom_journal_gap": instance.journal_gap or None,
+        "oom_journal_gap": GAP_WORDS.get(instance.journal_gap),
         "worker": {
             "pid": instance.worker,
             "started": _iso(instance.worker_started),

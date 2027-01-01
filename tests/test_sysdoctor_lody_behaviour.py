@@ -7,8 +7,10 @@ the rows that sample this machine.
 
 import datetime as dt
 import json
+import os
 import sys
 import types
+import typing as typ
 from pathlib import Path  # ruff: ignore[typing-only-standard-library-import] - pytest-bdd resolves step annotations at run time.
 
 import pytest
@@ -32,6 +34,9 @@ import sysdoctor.command as command_api
 import sysdoctor.dashboard as dashboard_api
 import sysdoctor.procfs as procfs_api
 import sysdoctor.rows as rows_api
+
+if typ.TYPE_CHECKING:
+    from syrupy.assertion import SnapshotAssertion
 
 __all__ = ["fixed_clock", "restored_zone"]
 
@@ -72,7 +77,6 @@ def host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> types.SimpleNamespa
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(command_api, "run_probe", probe)
     monkeypatch.setattr(procfs_api, "read", read)
-    monkeypatch.setattr(dashboard_api, "time", types.SimpleNamespace(time=lambda: NOW))
     stubs = (
         (dashboard_api.cargo_api, "cargo_cache_snapshot", {}),
         (dashboard_api.buildlimits_api, "buildlimits_snapshot", {"assessments": {}}),
@@ -119,7 +123,10 @@ def _command(
     """Run ``sysdoctor`` wide enough that no row wraps."""
     argv = ["sysdoctor", "--sample", "0.05", "--width", "500", *options]
     monkeypatch.setattr(sys, "argv", argv)
-    assert dashboard_api.main(host.proc) == 0, "the command succeeds"
+    edges = dashboard_api.Edges(
+        host.proc, host.home / ".lody" / "logs", clock=lambda: NOW
+    )
+    assert dashboard_api.main(edges) == 0, "the command succeeds"
     return capsys.readouterr().out
 
 
@@ -187,3 +194,30 @@ def json_unavailable(lody: dict) -> None:
     """Keep a missing log from reading as an empty list."""
     assert lody["worker"]["restarts"] is None, lody
     assert lody["worker"]["restarts_complete"] is False, lody
+
+
+def _no_terminal(*_args: object) -> typ.NoReturn:
+    """Behave as when output is not a terminal."""
+    raise OSError
+
+
+def test_the_whole_table_at_the_default_width(
+    host: types.SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Snapshot every row, to show how the instance row wraps among them."""
+    running_daemon(host)
+    crash_and_kill(host)
+    monkeypatch.delenv("COLUMNS", raising=False)
+    monkeypatch.setattr(os, "get_terminal_size", _no_terminal)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(sys, "argv", ["sysdoctor", "--sample", "0.05"])
+    edges = dashboard_api.Edges(
+        host.proc, host.home / ".lody" / "logs", clock=lambda: NOW
+    )
+    assert dashboard_api.main(edges) == 0, "the command succeeds"
+    # The heading carries the moment of the run, which no fixture fixes.
+    _heading, table = capsys.readouterr().out.split("\n", 1)
+    assert table == snapshot, "the dashboard wraps at the default width"

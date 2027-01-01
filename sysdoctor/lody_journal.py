@@ -1,8 +1,8 @@
-"""Read the OOM kills that the user's service manager journalled for Lody.
+"""Read the user's service manager's journal records about Lody's OOM kills.
 
-``kills`` returns their times and says why the evidence is not whole when the
-journal could not be read, was cut short, or cannot be cleared of reload
-echoes. It runs only the two fixed reads in ``command_journals``.
+``kills`` runs the two fixed reads in ``command_journals`` and turns their
+records into the values that ``lody_kills`` weighs; the second read runs
+only when that module asks for it.
 """
 
 import json
@@ -12,7 +12,7 @@ import typing as typ
 import sysdoctor.activity as activity_api
 import sysdoctor.command as command_api
 import sysdoctor.command_journals as journals_api
-import sysdoctor.lody_restarts as restarts_api
+import sysdoctor.lody_kills as kills_api
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -40,60 +40,69 @@ def _journal_record(line: str) -> tuple[float, str, str] | None:
     return (stamp, message, unit) if isinstance(message, str) else None
 
 
-def _reload_doubt(timeout: float, read: JournalReader) -> str:
+def _reload_check(timeout: float, read: JournalReader) -> kills_api.ReloadCheck:
     """Ask whether any line from the reload function exists since boot.
 
     Returns
     -------
-    str
-        ``""`` when one does, so a day without reload lines was only a day
-        without reloads; otherwise why that cannot be told.
+    sysdoctor.lody_kills.ReloadCheck
+        Whether such a line was found, was not, or the read failed.
     """
     output = read(command_api.LODY_RELOAD_CHECK, timeout)
     if output is None:
-        return "cannot tell: reload check failed"
+        return kills_api.ReloadCheck.FAILED
     if any(_journal_record(line) for line in output.splitlines()):
-        return ""
-    return "cannot tell: no reload record"
+        return kills_api.ReloadCheck.FOUND
+    return kills_api.ReloadCheck.NOT_FOUND
+
+
+def _translate(output: str) -> kills_api.JournalRead:
+    """Turn the first read's records into what they hold.
+
+    Returns
+    -------
+    sysdoctor.lody_kills.JournalRead
+        The unit's notices, the reloads, and where a full read was cut.
+    """
+    lines = output.splitlines()
+    records = [record for line in lines if (record := _journal_record(line))]
+    # Every other record comes from the function that logs reloads, which is
+    # matched by an internal name.
+    is_full = len(lines) >= journals_api.LODY_OOM_RECORDS
+    oldest = min((stamp for stamp, _, _ in records), default=-math.inf)
+    return kills_api.JournalRead(
+        notices=[
+            stamp
+            for stamp, message, unit in records
+            if unit == command_api.UNITS[0] and "killed by the OOM killer" in message
+        ],
+        reloads=[
+            stamp
+            for stamp, message, _ in records
+            if message.startswith("Reloading finished")
+        ],
+        has_reload_record=any(
+            message.startswith("Reloading") for _, message, _ in records
+        ),
+        cut_before=oldest if is_full else None,
+    )
 
 
 def kills(
     timeout: float, read: JournalReader = activity_api.journal_output
-) -> tuple[list[float], str]:
+) -> tuple[list[float], kills_api.JournalGap]:
     """Read when the service manager noted OOM kills in the unit.
 
     Returns
     -------
-    tuple[list[float], str]
-        Kill times, and the journal's gap: ``""``, ``unavailable`` when the
-        probe failed, ``cannot tell: ...`` when notices repeat and nothing
-        shows that reload lines can be read, or ``incomplete`` when
-        it returned as many records as it may, so older ones may be missing.
+    tuple[list[float], sysdoctor.lody_kills.JournalGap]
+        Kill times and the journal's gap, as ``weigh_journal`` decides them.
     """
     output = read(command_api.LODY_OOM_JOURNAL, timeout)
     if output is None:
-        return [], "unavailable"
-    lines = output.splitlines()
-    records = [record for line in lines if (record := _journal_record(line))]
-    is_full = len(lines) >= journals_api.LODY_OOM_RECORDS
-    notices = [
-        stamp
-        for stamp, message, unit in records
-        if unit == command_api.UNITS[0] and "killed by the OOM killer" in message
-    ]
-    # Every other record comes from the function that logs reloads, which is
-    # matched by an internal name. With none, repeated notices may be repeats.
-    is_blind = not any(message.startswith("Reloading") for _, message, _ in records)
-    doubt = _reload_doubt(timeout, read) if is_blind and len(notices) > 1 else ""
-    if doubt:
-        return [], doubt
-    finished = [
-        stamp
-        for stamp, message, _ in records
-        if message.startswith("Reloading finished")
-    ]
-    oldest = min((stamp for stamp, _, _ in records), default=-math.inf)
-    genuine = restarts_api.genuine_kills(
-        notices, finished, oldest if is_full else -math.inf
+        return kills_api.weigh_journal(None)
+    found = _translate(output)
+    check = (
+        _reload_check(timeout, read) if kills_api.needs_reload_check(found) else None
     )
-    return genuine, "incomplete" if is_full else ""
+    return kills_api.weigh_journal(found, check)

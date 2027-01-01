@@ -3,15 +3,19 @@
 ``lody daemon-runner`` restarts its worker without the unit restarting, so the
 unit's properties never show it. Each worker start after the daemon's own first
 one is a replacement, and the runner's exits and restart requests say why.
-``lody_log_lines`` turns Lody's log lines into the events read here. This module
-is pure: no file, clock, log format or import from ``sysdoctor``;
-``lody_instance`` gathers the evidence and passes every time in.
+``lody_log_lines`` turns Lody's log lines into the ``lody_events`` read here, and
+``lody_kills`` says which journal notices are kills. It is pure: no file, clock
+or log format, and it
+imports nothing from ``sysdoctor`` but those event types. ``lody_instance``
+gathers the evidence and passes every time in.
 """
 
 import dataclasses
-import math
+import enum
 import operator
 import typing as typ
+
+import sysdoctor.lody_events as events_api
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -28,8 +32,6 @@ LAUNCH_SECONDS = 60.0
 # after it the service manager's note about that kill may still arrive.
 OOM_LEAD_SECONDS = 10.0
 OOM_LAG_SECONDS = 2.0
-# The service manager repeats a unit's OOM notice as it finishes a reload.
-RELOAD_ECHO_SECONDS = 1.0
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -52,52 +54,6 @@ class OomEvidence:
     rose_during: tuple[float, float] | None = None
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class RunnerStarted:
-    """The runner began: the daemon's own start."""
-
-    at: float
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class WorkerSpawned:
-    """The runner launched a worker process."""
-
-    at: float
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class WorkerStarted:
-    """A worker ran far enough to say so."""
-
-    at: float
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class HeapRestartAnnounced:
-    """A worker said that it will restart to reclaim its heap."""
-
-    at: float
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class WorkerExited:
-    """The runner said that its worker went, or asked to be replaced.
-
-    ``report`` is the runner's own words for an exit that it may report again;
-    it is empty for one that it reports once.
-    """
-
-    at: float
-    cause: str
-    report: str = ""
-
-
-type Event = (
-    RunnerStarted | WorkerSpawned | WorkerStarted | HeapRestartAnnounced | WorkerExited
-)
-
-
 @dataclasses.dataclass(slots=True)
 class _History:
     """Follow the events in order, keeping one restart for each replacement.
@@ -106,43 +62,43 @@ class _History:
     and ``is_launching`` is set between the runner's own start and that
     worker's. ``is_heap_announced`` is set while the worker that announced a
     heap restart has not gone, and ``is_counted`` once the runner has reported
-    an exit whose replacement has not started yet. ``reported`` is the last
-    exit report, until another worker has been launched: the runner publishes
-    a waiting retry again, in whatever phase it is then in.
+    an exit whose replacement has not started yet. ``last_key`` is the repeat
+    key of the last exit, until another worker has been launched: the runner
+    publishes a waiting retry again, in whatever phase it is then in.
     """
 
     launched: float | None = None
     is_launching: bool = False
     is_heap_announced: bool = False
     is_counted: bool = False
-    reported: str = ""
+    last_key: str = ""
     found: list[Restart] = dataclasses.field(default_factory=list)
 
-    def read(self, event: Event) -> None:
+    def read(self, event: events_api.Event) -> None:
         """Take one event into account."""
         match event:
-            case HeapRestartAnnounced():
+            case events_api.HeapRestartAnnounced():
                 self.is_heap_announced = True
-            case WorkerSpawned():
-                self.reported = ""
-            case RunnerStarted():
+            case events_api.WorkerSpawned():
+                self.last_key = ""
+            case events_api.RunnerStarted():
                 self.is_launching, self.is_heap_announced = True, False
-                self.is_counted, self.reported = False, ""
-            case WorkerStarted(at):
-                self.reported = ""
+                self.is_counted, self.last_key = False, ""
+            case events_api.WorkerStarted(at):
+                self.last_key = ""
                 self._start(at)
-            case WorkerExited(at, cause, report):
-                self._exit(at, cause, report)
+            case events_api.WorkerExited(at, cause, repeat_key):
+                self._exit(at, cause, repeat_key)
 
-    def _exit(self, at: float, cause: str, report: str) -> None:
+    def _exit(self, at: float, cause: str, repeat_key: str) -> None:
         """Count an exit that the runner reports, unless it is a repeat."""
-        if report and report == self.reported:
+        if repeat_key and repeat_key == self.last_key:
             return
         # The runner writes these once the old worker has gone.
         if self.is_heap_announced:
             cause = HEAP_BUDGET
         self.found.append(Restart(at, cause))
-        self.is_counted, self.reported = True, report
+        self.is_counted, self.last_key = True, repeat_key
         self.is_heap_announced = self.is_launching = False
 
     def _start(self, at: float) -> None:
@@ -159,21 +115,21 @@ class _History:
 
 
 def find_restarts(
-    events: cabc.Iterable[Event], since: float, launched: float | None = None
+    events: cabc.Iterable[events_api.Event], since: float, launched: float | None = None
 ) -> list[Restart]:
     """Find the restarts that these events record.
 
     An exit that the runner reports, a crash or a remote restart request, is
     one restart, dated by that report whether or not a new worker has started,
-    and the start that follows it adds nothing. The same exit report again,
-    with no spawn or start between, is the same exit. A heap restart that the
+    and the start that follows it adds nothing. The same repeat key again, with
+    no spawn or start between, is the same exit. A heap restart that the
     worker announced is one with the exit or the start that follows, and is not
     a restart until then. A worker start that nothing explains is one too, with
     an unknown cause, unless it is the first after the daemon's own start.
 
     Parameters
     ----------
-    events : collections.abc.Iterable[Event]
+    events : collections.abc.Iterable[sysdoctor.lody_events.Event]
         What the logs record, in any order.
     since : float
         Epoch seconds before which restarts are not returned.
@@ -188,6 +144,7 @@ def find_restarts(
 
     Examples
     --------
+    >>> from sysdoctor.lody_events import WorkerExited
     >>> find_restarts([WorkerExited(5.0, "signal")], 0.0)
     [Restart(at=5.0, cause='signal')]
     """
@@ -238,6 +195,45 @@ def started_with_daemon(
     return not any(restart.at >= daemon for restart in restarts)
 
 
+class Coverage(enum.Enum):
+    """How much of today's restarts the logs can show."""
+
+    NONE = enum.auto()
+    PARTIAL = enum.auto()
+    WHOLE = enum.auto()
+
+
+def coverage(newest: float, day_start: float, *, missed: bool) -> Coverage:
+    """Judge what a pass over the logs can show about today.
+
+    Without a log written today there is nothing to count from, however long
+    the daemon has run: a missing, empty or silent directory shows nothing.
+
+    Parameters
+    ----------
+    newest : float
+        When the newest log read was last written, or negative infinity.
+    day_start : float
+        Local midnight, from which the restarts are counted.
+    missed : bool
+        Whether a log could not be read or a cap stopped the pass.
+
+    Returns
+    -------
+    Coverage
+        ``NONE`` without a log for today, ``PARTIAL`` when restarts may be
+        missing, and otherwise ``WHOLE``.
+
+    Examples
+    --------
+    >>> coverage(10.0, day_start=0.0, missed=True).name
+    'PARTIAL'
+    """
+    if newest < day_start:
+        return Coverage.NONE
+    return Coverage.PARTIAL if missed else Coverage.WHOLE
+
+
 def _was_oom(at: float, evidence: OomEvidence) -> bool:
     """Report whether the evidence places an OOM kill at this crash.
 
@@ -257,45 +253,6 @@ def _was_oom(at: float, evidence: OomEvidence) -> bool:
         first - OOM_LAG_SECONDS <= at <= last + OOM_LEAD_SECONDS
         for first, last in kills
     )
-
-
-def genuine_kills(
-    notices: cabc.Sequence[float],
-    reloads: cabc.Sequence[float],
-    known_from: float = -math.inf,
-) -> list[float]:
-    """Drop the OOM notices that a daemon-reload repeated.
-
-    The service manager writes a unit's notice again as each reload finishes,
-    so one that follows within ``RELOAD_ECHO_SECONDS`` is not a kill. A real
-    kill in that second is lost with it.
-
-    Parameters
-    ----------
-    notices : collections.abc.Sequence[float]
-        Times of the unit's OOM notices, in epoch seconds.
-    reloads : collections.abc.Sequence[float]
-        Times at which reloads finished.
-    known_from : float
-        Time of the oldest record read when older ones were cut off. A notice
-        this close after it may follow a reload that was not read.
-
-    Returns
-    -------
-    list[float]
-        The times of the notices that stand for kills.
-
-    Examples
-    --------
-    >>> genuine_kills([100.05, 300.0], reloads=[100.0])
-    [300.0]
-    """
-    return [
-        notice
-        for notice in notices
-        if notice - known_from > RELOAD_ECHO_SECONDS
-        and not any(0 <= notice - done <= RELOAD_ECHO_SECONDS for done in reloads)
-    ]
 
 
 def attribute(restarts: list[Restart], evidence: OomEvidence) -> list[Restart]:

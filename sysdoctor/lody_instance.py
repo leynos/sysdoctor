@@ -12,6 +12,7 @@ from pathlib import Path
 
 import sysdoctor.activity as activity_api
 import sysdoctor.lody_journal as journal_api
+import sysdoctor.lody_kills as kills_api
 import sysdoctor.lody_log_lines as lines_api
 import sysdoctor.lody_restart_scan as scan_api
 import sysdoctor.lody_restarts as restarts_api
@@ -27,14 +28,16 @@ ANNOUNCE_SECONDS = 3600.0
 class Sources:
     """The present time, and where one observation reads from.
 
-    ``now`` is read once by the caller. ``proc_root`` holds the process tree,
-    ``logs`` is Lody's log directory and ``journal`` runs one journal command.
+    ``now`` is the caller's reading of the clock. ``proc_root`` holds the
+    process tree, ``ticks`` is its clock ticks in a second, ``logs`` is Lody's
+    log directory and ``journal`` runs one journal command.
     """
 
     now: float
     proc_root: Path = Path("/proc")
     logs: Path = dataclasses.field(default_factory=scan_api.log_directory)
     journal: journal_api.JournalReader = activity_api.journal_output
+    ticks: int = worker_api.CLOCK_TICKS
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -55,7 +58,7 @@ class Instance:
     problem: str = "worker not running"
     restarts: tuple[restarts_api.Restart, ...] | None = ()
     is_partial: bool = False
-    journal_gap: str = ""
+    journal_gap: kills_api.JournalGap = kills_api.JournalGap.NONE
     is_first_worker: bool = False
 
 
@@ -98,9 +101,6 @@ def _with_restarts(
 ) -> Instance:
     """Add today's restarts and their causes to an observation.
 
-    Without a log written today there is nothing to count from, however long
-    the daemon has run: a missing, empty or silent directory shows nothing.
-
     Returns
     -------
     Instance
@@ -109,23 +109,34 @@ def _with_restarts(
     """
     since = _midnight(sources.now)
     logs = scan_api.restart_lines(since - ANNOUNCE_SECONDS, sources.logs)
-    if logs.newest < since:
+    seen = restarts_api.coverage(
+        logs.newest, since, missed=bool(logs.failed or logs.truncated)
+    )
+    if seen is restarts_api.Coverage.NONE:
         return dataclasses.replace(instance, restarts=None)
-    events = lines_api.read_events(logs.text)
-    found = restarts_api.find_restarts(events, since, instance.daemon_started)
-    kills, gap = journal_api.kills(timeout, sources.journal) if found else ([], "")
-    evidence = restarts_api.OomEvidence(tuple(kills), rose_during)
-    restarts = tuple(restarts_api.attribute(found, evidence))
-    is_partial = bool(logs.failed or logs.truncated)
+    found = restarts_api.find_restarts(
+        lines_api.read_events(logs.text), since, instance.daemon_started
+    )
+    kills, gap = (
+        journal_api.kills(timeout, sources.journal)
+        if found
+        else ([], kills_api.JournalGap.NONE)
+    )
+    restarts = tuple(
+        restarts_api.attribute(
+            found, restarts_api.OomEvidence(tuple(kills), rose_during)
+        )
+    )
+    is_whole = seen is restarts_api.Coverage.WHOLE
     return dataclasses.replace(
         instance,
         restarts=restarts,
-        is_partial=is_partial,
+        is_partial=not is_whole,
         journal_gap=gap,
         is_first_worker=restarts_api.started_with_daemon(
             instance.daemon_started,
             instance.worker_started,
-            None if is_partial else restarts,
+            restarts if is_whole else None,
             since,
         ),
     )
@@ -151,7 +162,7 @@ def _unit_start(text: str) -> float | None:
     return time.mktime((*moment[:8], summer))
 
 
-def _with_processes(instance: Instance, main_pid: str, proc_root: Path) -> Instance:
+def _with_processes(instance: Instance, main_pid: str, sources: Sources) -> Instance:
     """Add the worker's process facts to an observation.
 
     Returns
@@ -159,7 +170,7 @@ def _with_processes(instance: Instance, main_pid: str, proc_root: Path) -> Insta
     Instance
         The observation with the worker and its start, or why none is named.
     """
-    worker = worker_api.resolve_worker(main_pid, proc_root)
+    worker = worker_api.resolve_worker(main_pid, sources.proc_root)
     if worker.pid is None:
         problem = (
             "worker not running" if worker.missing else f"worker unknown: {worker.note}"
@@ -168,7 +179,9 @@ def _with_processes(instance: Instance, main_pid: str, proc_root: Path) -> Insta
     return dataclasses.replace(
         instance,
         worker=int(worker.pid),
-        worker_started=worker_api.start_time(worker.pid, proc_root),
+        worker_started=worker_api.start_time(
+            worker.pid, sources.proc_root, sources.ticks
+        ),
     )
 
 
@@ -221,5 +234,5 @@ def observe(
         instance = dataclasses.replace(instance, problem=problem)
     pid = unit.get("MainPID", "")
     if _is_running(unit.get("ActiveState"), pid):
-        instance = _with_processes(instance, pid, sources.proc_root)
+        instance = _with_processes(instance, pid, sources)
     return _with_restarts(instance, timeout, rose_during, sources)

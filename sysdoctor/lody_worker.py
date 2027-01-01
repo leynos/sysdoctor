@@ -31,6 +31,8 @@ STAT_PARENT_INDEX = 1
 MANAGED_PAYLOADS = (".lody", "daemon-managed", "payloads")
 # Indexes count the fields after the command name: state, ppid, ... starttime.
 STAT_START_TICKS_INDEX = 19
+# The host's clock ticks in a second, in which a process's start is counted.
+CLOCK_TICKS: int = os.sysconf("SC_CLK_TCK")
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -299,7 +301,9 @@ def _from_scan(runner: str, scan: _Scan) -> Worker:
     return Worker(None, runner=runner, note=note, missing=not scan.workers)
 
 
-def start_time(pid: str, proc_root: Path = Path("/proc")) -> float | None:
+def start_time(
+    pid: str, proc_root: Path = Path("/proc"), ticks: int = CLOCK_TICKS
+) -> float | None:
     """Date a process from procfs as epoch seconds.
 
     Parameters
@@ -308,6 +312,8 @@ def start_time(pid: str, proc_root: Path = Path("/proc")) -> float | None:
         Process whose start time is wanted.
     proc_root : Path
         Directory holding the process tree, injectable for tests.
+    ticks : int
+        Clock ticks in a second.
 
     Returns
     -------
@@ -324,7 +330,6 @@ def start_time(pid: str, proc_root: Path = Path("/proc")) -> float | None:
         return None
     if not fields[STAT_START_TICKS_INDEX].isdigit():
         return None
-    ticks = os.sysconf("SC_CLK_TCK")
     return int(boot[1]) + int(fields[STAT_START_TICKS_INDEX]) / ticks
 
 

@@ -141,22 +141,32 @@ def test_an_early_crash_in_a_large_log_is_counted(
     )
 
 
+NOTHING_KEPT = "(no restart seen today; Lody logs only partly read)"
+
+
 @pytest.mark.parametrize(
-    ("cap", "value"),
-    [("BYTE_CAP", 200), ("TIME_CAP_SECONDS", -1.0), ("KEPT_CAP", 0)],
+    ("cap", "phrase"),
+    [
+        # The crash is read before the bytes run out.
+        (("BYTE_CAP", 200), "(at least 1 restart today: "),
+        (("TIME_CAP_SECONDS", -1.0), NOTHING_KEPT),
+        (("KEPT_CAP", 0), NOTHING_KEPT),
+    ],
 )
 def test_a_cap_that_is_hit_says_the_logs_were_partly_read(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cap: str, value: float
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cap: tuple[str, float],
+    phrase: str,
 ) -> None:
     """Only a cap or an unreadable log leaves the scan incomplete."""
     crash = _line(_utc(8, 9, 0), CRASH.format("1"))
     filler = _line(_utc(8, 9, 1), "[agent] " + "x" * 200)
     _write(monkeypatch, tmp_path, "2026-12-08.log", f"{crash}\n{filler}\n".encode())
-    monkeypatch.setattr(scan_api, cap, value)
+    monkeypatch.setattr(scan_api, *cap)
     observed = _observe(_tree(tmp_path))
-    assert "partly read" in report_api.render(observed) or "at least " in (
-        report_api.render(observed)
-    ), "the row must not claim a full count"
+    row = report_api.render(observed)
+    assert phrase in row, row
     assert report_api.as_json(observed)["worker"]["restarts_complete"] is False, (
         "JSON marks the list incomplete"
     )
@@ -172,3 +182,12 @@ def test_nul_runs_and_long_lines_do_not_hide_a_crash(
     _write(monkeypatch, tmp_path, "2026-12-08.log", data)
     row = report_api.render(_observe(_tree(tmp_path)))
     assert "(1 restart today: 10:00 exit code 1)" in row, row
+
+
+def test_the_time_cap_is_measured_on_the_clock_given(tmp_path: Path) -> None:
+    """A clock past the deadline stops the pass, whatever the real one says."""
+    _logs(tmp_path, _line(_utc(8, 9, 0), CRASH.format("1")))
+    readings = iter([0.0, scan_api.TIME_CAP_SECONDS + 1])
+    logs = tmp_path / ".lody" / "logs"
+    found = scan_api.restart_lines(0.0, logs, lambda: next(readings))
+    assert (found.truncated, found.text) == (True, ""), found

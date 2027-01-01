@@ -20,22 +20,31 @@ empty journal.
 """
 
 import argparse
+import dataclasses
 import datetime as dt
 import json
 import shutil
 import textwrap
 import time
+import typing as typ
 from pathlib import Path
 
+import sysdoctor.activity as activity_api
 import sysdoctor.buildlimits_snapshot as buildlimits_api
 import sysdoctor.cargo_snapshot as cargo_api
 import sysdoctor.command as command_api
 import sysdoctor.host as host_api
 import sysdoctor.lody_instance as instance_api
 import sysdoctor.lody_report as report_api
+import sysdoctor.lody_restart_scan as scan_api
 import sysdoctor.mold as mold_api
 import sysdoctor.procfs as procfs_api
 import sysdoctor.rows as rows_api
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    import sysdoctor.lody_journal as journal_api
 
 MIN_SAMPLE_SECONDS = 0.05
 MAX_SAMPLE_SECONDS = 10.0
@@ -45,11 +54,25 @@ MIN_TABLE_WIDTH = 40
 PROC_ROOT = Path("/proc")
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class Edges:
+    """What the Lody observation reads from this host, as ``main`` supplies it.
+
+    ``oom_kills`` reads the unit cgroup's counter and ``clock`` gives the time.
+    """
+
+    proc_root: Path = PROC_ROOT
+    logs: Path = dataclasses.field(default_factory=scan_api.log_directory)
+    journal: journal_api.JournalReader = activity_api.journal_output
+    clock: cabc.Callable[[], float] = time.time
+    oom_kills: cabc.Callable[[dict[str, str]], int | None] = instance_api.oom_kills
+
+
 def _lody_instance(
     unit: dict[str, str],
     timeout: float,
     window: tuple[float, int | None],
-    proc_root: Path,
+    edges: Edges,
 ) -> instance_api.Instance:
     """Observe the Lody instance, noting an OOM kill during the sample window.
 
@@ -59,10 +82,10 @@ def _lody_instance(
         The observation; the cgroup counter counts only when it rose.
     """
     since, before = window
-    after = instance_api.oom_kills(unit)
+    after = edges.oom_kills(unit)
     rose = before is not None and after is not None and after > before
-    now = time.time()
-    sources = instance_api.Sources(now, proc_root)
+    now = edges.clock()
+    sources = instance_api.Sources(now, edges.proc_root, edges.logs, edges.journal)
     return instance_api.observe(unit, timeout, sources, (since, now) if rose else None)
 
 
@@ -70,8 +93,8 @@ def dashboard(
     args: argparse.Namespace,
     cargo_cache: dict,
     buildlimits: dict,
-    proc_root: Path = PROC_ROOT,
-) -> tuple[list[tuple[str, str]], dict]:
+    edges: Edges,
+) -> tuple[list[tuple[str, str]], instance_api.Instance]:
     """Gather one bounded snapshot, sampling CPU, swap and mold over one window.
 
     Parameters
@@ -82,18 +105,18 @@ def dashboard(
         Validated Cargo cache lock snapshot.
     buildlimits : dict
         Validated buildlimits snapshot.
-    proc_root : Path
-        Process tree in which the Lody worker is found, injectable for tests.
+    edges : Edges
+        What the Lody observation reads from the host.
 
     Returns
     -------
-    tuple[list[tuple[str, str]], dict]
+    tuple[list[tuple[str, str]], sysdoctor.lody_instance.Instance]
         Dashboard rows in display order, each an area and its assessment, and
-        the ``lody`` object for JSON output.
+        the Lody observation they present.
     """
     units = host_api.services(args.timeout)
     lody_unit = units.get(command_api.UNITS[0], {})
-    window = (time.time(), instance_api.oom_kills(lody_unit))
+    window = (edges.clock(), edges.oom_kills(lody_unit))
     before = host_api.sample()
     mold = mold_api.mold_sample(args.sample)
     after = host_api.sample()
@@ -104,7 +127,7 @@ def dashboard(
         cargo_cache,
         buildlimits,
         mold,
-        _lody_instance(lody_unit, args.timeout, window, proc_root),
+        _lody_instance(lody_unit, args.timeout, window, edges),
     )
     rows = [
         rows_api.memory_row(memory),
@@ -116,7 +139,7 @@ def dashboard(
         *rows_api.disk_rows(),
         *rows_api.pressure_rows(),
     ]
-    return rows, report_api.as_json(inputs.lody)
+    return rows, inputs.lody
 
 
 def _dashboard_parser() -> argparse.ArgumentParser:
@@ -224,13 +247,13 @@ def _print_table(
             print("─" * label_width + "   " + "─" * assessment_width)
 
 
-def main(proc_root: Path = PROC_ROOT) -> int:
+def main(edges: Edges | None = None) -> int:
     """Render a watch-friendly table or machine-readable snapshot.
 
     Parameters
     ----------
-    proc_root : Path
-        Process tree in which the Lody worker is found, injectable for tests.
+    edges : Edges | None
+        What the Lody observation reads from, or ``None`` for this host.
 
     Returns
     -------
@@ -240,7 +263,7 @@ def main(proc_root: Path = PROC_ROOT) -> int:
     args = _arguments()
     cargo_cache = cargo_api.cargo_cache_snapshot(args.timeout)
     buildlimits = buildlimits_api.buildlimits_snapshot(args.timeout)
-    rows, lody = dashboard(args, cargo_cache, buildlimits, proc_root)
+    rows, lody = dashboard(args, cargo_cache, buildlimits, edges or Edges())
     timestamp = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     if args.json:
         print(
@@ -250,7 +273,7 @@ def main(proc_root: Path = PROC_ROOT) -> int:
                     "assessments": dict(rows),
                     "cargo_cache": cargo_cache,
                     "buildlimits": buildlimits,
-                    "lody": lody,
+                    "lody": report_api.as_json(lody),
                 },
                 indent=2,
             )

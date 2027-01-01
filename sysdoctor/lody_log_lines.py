@@ -10,11 +10,12 @@ not mistaken for an event.
 import re
 
 import sysdoctor.activity as activity_api
+import sysdoctor.lody_events as events_api
 import sysdoctor.lody_restarts as restarts_api
 
 _PREFIX = r"^\S+ \[[A-Z]+\] "
 _RUNNER = _PREFIX + r"\[daemon-runner\] (?:\[[^\]]*\] )*"
-# The report is the runner's own words, which it may publish more than once.
+# The report, the runner's own words, serves as the key of a repeated one.
 CRASH = re.compile(
     _RUNNER + r"(?P<report>(?:Worker crashed with exit code (?P<code>\w{1,16})"
     r"|Worker exhausted its V8 heap); retrying.*)"
@@ -29,10 +30,10 @@ PLANNED = re.compile(
 STARTED = re.compile(_PREFIX + r"\[start\] Lody CLI v")
 # The lines that say no more than that something happened.
 _MARKS = (
-    (PLANNED, restarts_api.HeapRestartAnnounced),
-    (SPAWNED, restarts_api.WorkerSpawned),
-    (LAUNCHED, restarts_api.RunnerStarted),
-    (STARTED, restarts_api.WorkerStarted),
+    (PLANNED, events_api.HeapRestartAnnounced),
+    (SPAWNED, events_api.WorkerSpawned),
+    (LAUNCHED, events_api.RunnerStarted),
+    (STARTED, events_api.WorkerStarted),
 )
 
 
@@ -73,23 +74,23 @@ def _exit_cause(code: str | None) -> str:
     return f"exit code {code}" if code.isdigit() else code
 
 
-def _event(at: float, line: str) -> restarts_api.Event | None:
+def _event(at: float, line: str) -> events_api.Event | None:
     """Read what one dated line records.
 
     Returns
     -------
-    sysdoctor.lody_restarts.Event | None
+    sysdoctor.lody_events.Event | None
         The event, or ``None`` for a line that records none.
     """
     if REMOTE.match(line):
-        return restarts_api.WorkerExited(at, restarts_api.REMOTE_RESTART)
+        return events_api.WorkerExited(at, restarts_api.REMOTE_RESTART)
     if crash := CRASH.match(line):
         cause = _exit_cause(crash["code"])
-        return restarts_api.WorkerExited(at, cause, crash["report"])
+        return events_api.WorkerExited(at, cause, crash["report"])
     return next((kind(at) for pattern, kind in _MARKS if pattern.match(line)), None)
 
 
-def read_events(text: str) -> list[restarts_api.Event]:
+def read_events(text: str) -> list[events_api.Event]:
     """Read the events that these log lines record, oldest first.
 
     Parameters
@@ -99,7 +100,7 @@ def read_events(text: str) -> list[restarts_api.Event]:
 
     Returns
     -------
-    list[sysdoctor.lody_restarts.Event]
+    list[sysdoctor.lody_events.Event]
         One event for each distinct dated line that records one: a line in
         both a live log and its rotated archive is read once.
 

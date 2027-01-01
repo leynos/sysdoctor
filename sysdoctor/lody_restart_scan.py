@@ -51,6 +51,7 @@ class _Pass:
 
     bytes_left: int
     deadline: float
+    monotonic: cabc.Callable[[], float]
     kept: list[str] = dataclasses.field(default_factory=list)
     is_spent: bool = False
 
@@ -67,7 +68,7 @@ class _Pass:
             self.is_spent
             or self.bytes_left < 0
             or len(self.kept) >= KEPT_CAP
-            or time.monotonic() > self.deadline
+            or self.monotonic() > self.deadline
         )
         return not self.is_spent
 
@@ -135,7 +136,11 @@ def log_directory() -> Path:
     return Path.home() / ".lody/logs"
 
 
-def restart_lines(since: float, logs: Path) -> RestartLines:
+def restart_lines(
+    since: float,
+    logs: Path,
+    monotonic: cabc.Callable[[], float] = time.monotonic,
+) -> RestartLines:
     """Gather the restart lines from every log modified since a moment.
 
     Parameters
@@ -144,6 +149,8 @@ def restart_lines(since: float, logs: Path) -> RestartLines:
         Oldest modification time, as epoch seconds.
     logs : Path
         Lody's log directory.
+    monotonic : collections.abc.Callable[[], float]
+        The clock that the time cap is measured on.
 
     Returns
     -------
@@ -157,7 +164,7 @@ def restart_lines(since: float, logs: Path) -> RestartLines:
         # A missing directory too: it cannot show that nothing happened.
         return RestartLines("", failed=1)
     found = activity_api.scan_logs(since, logs)
-    scan = _Pass(BYTE_CAP, time.monotonic() + TIME_CAP_SECONDS)
+    scan = _Pass(BYTE_CAP, monotonic() + TIME_CAP_SECONDS, monotonic)
     read, failed, newest = 0, found.unreadable, -math.inf
     for path in sorted(found.paths, key=_modified, reverse=True):
         if scan.is_spent:

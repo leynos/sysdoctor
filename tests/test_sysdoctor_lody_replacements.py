@@ -227,6 +227,20 @@ def test_a_crash_after_a_remote_restart_is_its_own_restart(
     assert "(2 restarts today: 13:00 remote restart, 13:05 OOM kill)" in row, row
 
 
+def test_a_requested_restart_keeps_its_cause_beside_a_kill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A kill in the margin of a request does not explain the request away."""
+    asked = _utc(8, 12, 0)
+    _logs(tmp_path, _line(asked, REMOTE), _line(asked + 2, WORKER))
+    _journal(monkeypatch, asked + 1)
+    observed = _observe(_tree(tmp_path))
+    row = report_api.render(observed)
+    assert "(1 restart today: 13:00 remote restart)" in row, row
+    restarts = report_api.as_json(observed)["worker"]["restarts"]
+    assert [item["cause"] for item in restarts] == ["remote restart"], restarts
+
+
 @pytest.mark.parametrize(
     ("crash", "count"),
     [
