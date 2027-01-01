@@ -115,7 +115,8 @@ intact.
 Each row reports one user timer and its service: `stale-scratch-sweep` and
 `uv-cache-prune`. It gives the timer's state, the last run's result, exit
 status and finish time, and the last trigger, and starts with `WARNING` when
-the run failed or the timer is not active and enabled. While the service is
+the run failed, the timer is not active, or the timer is not enabled
+permanently (a timer enabled only until reboot counts). While the service is
 running, the row gives the run's start time in place of the result, exit status
 and finish time. `Not installed` means that the host has neither unit.
 `No run since the user manager started` means that systemd holds no result to

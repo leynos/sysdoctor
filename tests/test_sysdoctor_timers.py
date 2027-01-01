@@ -5,6 +5,7 @@ row says the last result and when it ran, or that the timer is not installed.
 """
 
 import json
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - only its result type; no process runs.
 
 import pytest
 from hypothesis import given, settings
@@ -111,7 +112,9 @@ def test_the_user_manager_is_asked_for_the_units_the_rows_need(
     _journal(monkeypatch, "removed 1 directories, about 1 bytes; kept 0")
     installed = _units(STEMS[0]) | _units(STEMS[1])
 
-    def manager(argv: list[str], _timeout: float) -> tuple[int, str]:
+    def manager(
+        argv: list[str], **_options: object
+    ) -> subprocess.CompletedProcess[str]:
         """Answer the owner's ``systemctl show`` for each requested unit."""
         is_owners = argv[:3] == ["systemctl", "--user", "show"]
         blocks = []
@@ -119,9 +122,10 @@ def test_the_user_manager_is_asked_for_the_units_the_rows_need(
             if is_owners and name in installed:
                 lines = [f"{key}={value}" for key, value in installed[name].items()]
                 blocks.append("\n".join([f"Id={name}", *lines]))
-        return 0, "\n\n".join(blocks)
+        return subprocess.CompletedProcess(argv, 0, "\n\n".join(blocks), "")
 
-    monkeypatch.setattr(command_api, "command", manager)
+    # Stub the process, not the probe, so the allowlist judges the whole vector.
+    monkeypatch.setattr(command_api.subprocess, "run", manager)
     rows = _rows(host_api.services(3))
     assert all(row.startswith("Healthy (oneshot idle); ") for row in rows.values()), (
         f"both service and timer pairs must be requested: {rows}"
