@@ -73,10 +73,11 @@ through injectable `stat` and `usage` calls.
 executed and returns `(-1, "", False)` for a rejected vector. The allowlist
 accepts these shapes only:
 
-- `systemctl [--user] show UNIT... --property=<fixed list>` for the seven fixed
+- `systemctl [--user] show UNIT... --property=<fixed list>` for the eleven fixed
   units.
 - `journalctl --user` for the Lody event-loop read, with a digits-only,
-  non-zero `_PID=` selector, and for the Rust cleanup service's last 60 records.
+  non-zero `_PID=` selector, for the Rust cleanup service's last 60 records,
+  and for the scratch sweep's last 20 summary lines.
 - The OOM notice read behind [restart attribution](#61-lody-memory):
 
   ```bash

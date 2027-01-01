@@ -92,7 +92,7 @@ as zero or an empty queue. Table 2 groups the rows.
 | Agents           | Claude agents, Codex agents.                                                                                 |
 | Build limits     | Compile admission, Compiler descriptors, Compile cache, Compile latency, Compile outcomes, Compile pressure. |
 | Build tooling    | sccache, Compiler memory, Mold linker, Cargo cache.                                                          |
-| Cleanup          | Rust cleanup, Cleanup activity.                                                                              |
+| Cleanup          | Rust cleanup, Cleanup activity, Scratch sweep, uv cache prune.                                               |
 
 _Table 2: Dashboard rows by area._
 
@@ -104,10 +104,25 @@ the path is still reported. Pressure metrics close the table.
 
 ### Services
 
-The Lody daemon, build-limits units, sccache, and the Rust cleanup service and
-timer are queried through the owner's user systemd manager. The CodeGraph
-engine is queried through the system manager. A failed probe of either manager
-leaves the results from the other intact.
+The Lody daemon, build-limits units, sccache, and the Rust cleanup, scratch
+sweep and uv cache prune services and timers are queried through the owner's
+user systemd manager. The CodeGraph engine is queried through the system
+manager. A failed probe of either manager leaves the results from the other
+intact.
+
+### Scratch sweep and uv cache prune
+
+Each row reports one user timer and its service: `stale-scratch-sweep` and
+`uv-cache-prune`. It gives the timer's state, the last run's result, exit
+status and finish time, and the last trigger, and starts with `WARNING` when
+the run failed or the timer is not active and enabled. `Not installed` means
+that the host has neither unit. `No run since the user manager started` means
+that systemd holds no result to report, for example after a reboot.
+
+The scratch sweep removes nothing when it runs with `--dry-run`. The row then
+ends with `dry run:` and what the sweep would have removed, read from the run's
+own summary line in the user journal. `run mode unknown` means that the summary
+could not be read, so the run may have been a dry run.
 
 ### Build limits
 

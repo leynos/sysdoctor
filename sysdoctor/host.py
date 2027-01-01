@@ -127,6 +127,60 @@ def cleanup_health(units: dict[str, dict[str, str]]) -> str:
     )
 
 
+def timer_health(units: dict[str, dict[str, str]], stem: str) -> str:
+    """Assess one user timer and its oneshot service.
+
+    Parameters
+    ----------
+    units : dict[str, dict[str, str]]
+        Properties for every probed unit.
+    stem : str
+        The units' shared name, without ``.service`` or ``.timer``.
+
+    Returns
+    -------
+    str
+        ``Not installed``, or the health, timer state and last run.
+
+    Examples
+    --------
+    >>> absent = {"LoadState": "not-found"}
+    >>> timer_health({"a.service": absent, "a.timer": absent}, "a")
+    'Not installed'
+    """
+    service = units.get(f"{stem}.service", {})
+    timer = units.get(f"{stem}.timer", {})
+    if not service or not timer:
+        return "Unavailable: the user manager could not be queried"
+    states = {"service": service, "timer": timer}
+    unloaded = {
+        kind: unit.get("LoadState", "unknown")
+        for kind, unit in states.items()
+        if unit.get("LoadState") != "loaded"
+    }
+    if list(unloaded.values()) == ["not-found", "not-found"]:
+        return "Not installed"
+    if unloaded:
+        notes = (f"{kind} unit {state}" for kind, state in unloaded.items())
+        return "WARNING: " + "; ".join(notes)
+    running = _is_running(service)
+    warnings = _cleanup_warnings(service, timer, running=running)
+    if warnings:
+        headline = "WARNING: " + "; ".join(warnings)
+    elif running:
+        headline = "Running"
+    elif not service.get("ExecMainExitTimestamp"):
+        # A restarted manager reports success for a unit it has not run.
+        headline = "No run since the user manager started"
+    else:
+        headline = "Healthy (oneshot idle)"
+    return (
+        f"{headline}; timer {timer.get('ActiveState', '?')}/"
+        f"{timer.get('SubState', '?')}; {_cleanup_detail(service, running=running)}; "
+        f"last timer trigger {timer.get('LastTriggerUSec') or 'never'}"
+    )
+
+
 def _cleanup_unavailable(
     service: dict[str, str],
     timer: dict[str, str],

@@ -32,6 +32,8 @@ and `sysdoctor-cargo-cache` commands.
   lifecycle evidence, and `turns.py` turns that evidence and write recency into
   the pure working, quiet, stale, finished, ended early, and history states.
 - `mold.py` samples mold linker activity.
+- `timers.py` reports the scratch-sweep and uv-cache-prune timers, and
+  `command_journals.py` holds the fixed journal reads.
 - `activity.py` reads log, indexing, and cleanup activity.
 - `log_stamps.py` reads the timestamp that leads a log line.
 - `lody.py`, `lody_wasm.py`, `lody_worker.py`, `lody_argv.py`,

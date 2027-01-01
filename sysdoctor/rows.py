@@ -23,6 +23,7 @@ import sysdoctor.lody as lody_api
 import sysdoctor.lody_instance as instance_api
 import sysdoctor.lody_report as report_api
 import sysdoctor.procfs as procfs_api
+import sysdoctor.timers as timers_api
 import sysdoctor.units as unit_api
 
 if typ.TYPE_CHECKING:
@@ -239,6 +240,7 @@ def compiler_rows(inputs: DashboardInputs) -> list[tuple[str, str]]:
         ("Cargo cache", companions_api.cargo_locks(inputs.cargo_cache)),
         ("Rust cleanup", host_api.cleanup_health(units)),
         ("Cleanup activity", activity_api.cleanup_activity(inputs.args.timeout)),
+        *timers_api.timer_rows(units, inputs.args.timeout),
     ]
 
 

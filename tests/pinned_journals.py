@@ -44,3 +44,17 @@ RELOAD_CHECK = (
     "json",
     "--output-fields=MESSAGE",
 )
+SWEEP_JOURNAL = (
+    "journalctl",
+    "--user",
+    "-u",
+    "stale-scratch-sweep.service",
+    "--grep",
+    "^(would remove|removed) [0-9]+ directories, about ",
+    "--no-pager",
+    "-n",
+    "20",
+    "-o",
+    "json",
+    "--output-fields=MESSAGE",
+)
