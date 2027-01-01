@@ -90,21 +90,40 @@ def _logs(
     monkeypatch.setattr(Path, "home", lambda: home)
 
 
+OOM_MESSAGE = (
+    "lody-daemon.service: A process of this unit has been killed by the OOM killer."
+)
+
+
+def _record(stamp: float, message: str = OOM_MESSAGE, unit: str | None = None) -> str:
+    """Render one of the service manager's messages as the journal exports it."""
+    fields = {"__REALTIME_TIMESTAMP": str(int(stamp * 1e6)), "MESSAGE": message}
+    if message == OOM_MESSAGE:
+        fields["USER_UNIT"] = unit or "lody-daemon.service"
+    return json.dumps(fields)
+
+
+def _reloaded(stamp: float) -> str:
+    """Render the message that ends a daemon-reload."""
+    return _record(stamp, "Reloading finished in 250 ms.")
+
+
 def _journal(
-    monkeypatch: pytest.MonkeyPatch, *kills: float, failed: bool = False
+    monkeypatch: pytest.MonkeyPatch,
+    *kills: float,
+    records: tuple[str, ...] = (),
+    failed: bool = False,
 ) -> list[list[str]]:
     """Script the OOM journal probe and record the commands issued."""
     calls: list[list[str]] = []
-    output = "\n".join(
-        json.dumps({"__REALTIME_TIMESTAMP": str(int(kill * 1e6))}) for kill in kills
-    )
+    output = "\n".join([*(_record(kill) for kill in kills), *records])
 
     def probe(argv: list[str], _timeout: float) -> tuple[int, str, bool]:
         """Return the scripted records, or a failure."""
         calls.append(argv)
         if failed:
             return 2, "", True
-        return (0, output, False) if kills else (1, "", False)
+        return (0, output, False) if output else (1, "", False)
 
     monkeypatch.setattr(command_api, "run_probe", probe)
     return calls

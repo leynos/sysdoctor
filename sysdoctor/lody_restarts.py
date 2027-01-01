@@ -8,6 +8,7 @@ logs, the journal and the cgroup counters.
 """
 
 import dataclasses
+import math
 import operator
 import re
 import typing as typ
@@ -23,6 +24,8 @@ HEAP_BUDGET = "heap budget"
 # after it the service manager's note about that kill may still arrive.
 OOM_LEAD_SECONDS = 10.0
 OOM_LAG_SECONDS = 2.0
+# The service manager repeats a unit's OOM notice as it finishes a reload.
+RELOAD_ECHO_SECONDS = 1.0
 # Only lines written by these components count, so that the same words quoted
 # inside another log message are not mistaken for an event.
 _PREFIX = r"^\S+ \[[A-Z]+\] "
@@ -169,6 +172,45 @@ def _was_oom(at: float, evidence: OomEvidence) -> bool:
         first - OOM_LAG_SECONDS <= at <= last + OOM_LEAD_SECONDS
         for first, last in kills
     )
+
+
+def genuine_kills(
+    notices: cabc.Sequence[float],
+    reloads: cabc.Sequence[float],
+    known_from: float = -math.inf,
+) -> list[float]:
+    """Drop the OOM notices that a daemon-reload repeated.
+
+    The service manager writes a unit's notice again as each reload finishes,
+    so one that follows within ``RELOAD_ECHO_SECONDS`` is not a kill. A real
+    kill in that second is lost with it.
+
+    Parameters
+    ----------
+    notices : collections.abc.Sequence[float]
+        Times of the unit's OOM notices, in epoch seconds.
+    reloads : collections.abc.Sequence[float]
+        Times at which reloads finished.
+    known_from : float
+        Time of the oldest record read when older ones were cut off. A notice
+        this close after it may follow a reload that was not read.
+
+    Returns
+    -------
+    list[float]
+        The times of the notices that stand for kills.
+
+    Examples
+    --------
+    >>> genuine_kills([100.05, 300.0], reloads=[100.0])
+    [300.0]
+    """
+    return [
+        notice
+        for notice in notices
+        if notice - known_from > RELOAD_ECHO_SECONDS
+        and not any(0 <= notice - done <= RELOAD_ECHO_SECONDS for done in reloads)
+    ]
 
 
 def attribute(restarts: list[Restart], evidence: OomEvidence) -> list[Restart]:

@@ -75,6 +75,21 @@ CLEANUP_JOURNAL = (
     "-o",
     "json",
 )
+OOM_JOURNAL = (
+    "journalctl",
+    "--user",
+    "_COMM=systemd",
+    "--since",
+    "yesterday",
+    "--grep",
+    "killed by the OOM killer|Reloading finished",
+    "--no-pager",
+    "-n",
+    "2000",
+    "-o",
+    "json",
+    "--output-fields=MESSAGE,USER_UNIT",
+)
 COMPANIONS = ("sysdoctor.buildlimits_cli", "sysdoctor.cargo_cache")
 MAX_PID_DIGITS = 10
 
@@ -83,6 +98,7 @@ FIXED_VECTORS = (
     ENGINE_JOURNAL,
     ("journalctl", "--user", LODY_MARKER, "_PID=4242", *LODY_TAIL),
     CLEANUP_JOURNAL,
+    OOM_JOURNAL,
 )
 
 # Tokens must be able to spell the real executables and option names.
@@ -278,8 +294,8 @@ def _expected_systemctl(argv: list[str]) -> bool:
 
 
 def _expected_journal(argv: list[str]) -> bool:
-    """Model the two fixed owner-journal reads."""
-    if tuple(argv) == CLEANUP_JOURNAL:
+    """Model the three fixed owner-journal reads."""
+    if tuple(argv) in {CLEANUP_JOURNAL, OOM_JOURNAL}:
         return True
     if argv[:3] != ["journalctl", "--user", LODY_MARKER]:
         return False

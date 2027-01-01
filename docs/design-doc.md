@@ -225,6 +225,16 @@ kills from the unit journal and the rise of `memory.events` `oom_kill` across
 the dashboard's sample window. Only lines led by the writing component count,
 so quoted text in other log messages is not an event.
 
+The journal evidence is the user manager's own notice that the kernel's OOM
+killer took a process of the unit. The manager writes that notice again as each
+daemon-reload finishes, although nothing was killed, so one read takes both
+messages and `genuine_kills` drops a notice within a second after "Reloading
+finished". The limit of that rule is that a real kill in that second goes
+unlabelled. A read that returns as many records as it may is reported as
+`OOM journal incomplete`, and a notice too close to its oldest record to be
+cleared of a reload is dropped. The kernel journal is not read, because that
+needs a group the user may not have.
+
 `lody_restart_scan` reads the logs for that parser in its own pass. The shared
 8 MiB budget keeps only a log's newest part, which on a busy host hid the
 morning's restarts. The pass streams every log written today line by line,

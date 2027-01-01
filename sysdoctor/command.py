@@ -67,23 +67,27 @@ LODY_JOURNAL_TAIL = [
     "json",
     "--output-fields=MESSAGE",
 ]
+# Records of one OOM read; a full result may have dropped older ones.
+LODY_OOM_RECORDS = 2000
+# Both messages are the user manager's own, so match the writer. "-u UNIT" with
+# "--grep" searches all the unit ever wrote, which outlasts a probe on a busy
+# journal. The reload message names no unit, so the notice's unit is a field.
 LODY_OOM_JOURNAL = [
     "journalctl",
     "--user",
-    "-u",
-    UNITS[0],
+    "_COMM=systemd",
     # Restarts are counted from local midnight; a kill just before it can
     # still explain the first of them.
     "--since",
     "yesterday",
     "--grep",
-    "killed by the OOM killer",
+    "killed by the OOM killer|Reloading finished",
     "--no-pager",
     "-n",
-    "200",
+    str(LODY_OOM_RECORDS),
     "-o",
     "json",
-    "--output-fields=MESSAGE",
+    "--output-fields=MESSAGE,USER_UNIT",
 ]
 CLEANUP_JOURNAL = [
     "journalctl",

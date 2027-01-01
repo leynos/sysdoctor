@@ -219,8 +219,8 @@ the reason why no process could be named, for example two candidates.
 A cause is one of:
 
 - `OOM kill`: a crash logged from 2 seconds before to 10 seconds after the
-  unit journal's OOM-killer message, or in the same margin around a sample
-  window in which the cgroup's `oom_kill` counter rose;
+  service manager's OOM-killer message for the unit, or in the same margin
+  around a sample window in which the cgroup's `oom_kill` counter rose;
 - `heap budget`: a restart that the worker announced to reclaim its
   WebAssembly heap;
 - `exit code N` or `signal`: what the runner reported, when nothing shows an
@@ -229,7 +229,10 @@ A cause is one of:
 The attribution rests on timing. An OOM kill of another process in the unit
 just before an unrelated crash would be read as its cause.
 `OOM journal unavailable` means that the journal could not be read, so a crash
-shown with its exit may have been a kill. Restarts come from `~/.lody/logs`:
+shown with its exit may have been a kill, and `OOM journal incomplete` that it
+held more messages than one read takes. The manager repeats its OOM message
+after every daemon-reload, so a message within a second after a reload is
+ignored, as is a real kill in that second. Restarts come from `~/.lody/logs`:
 every log written today is read in full, however large, up to 256 MiB and 10
 seconds. `at least` means that a log could not be read or that one of those
 limits was reached, and `restarts today unavailable` that none could be read.

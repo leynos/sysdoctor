@@ -9,6 +9,7 @@ without probing again.
 import dataclasses
 import datetime as dt
 import json
+import math
 import time
 import typing as typ
 from pathlib import Path
@@ -34,7 +35,8 @@ class Instance:
 
     ``worker`` is ``None`` when no worker process was named; ``problem`` then
     says why. ``restarts`` is ``None`` when the logs could not be read, and
-    ``is_partial`` marks a scan that may have missed some.
+    ``is_partial`` marks a scan that may have missed some. ``journal_gap`` says
+    why the OOM journal's evidence is not whole.
     """
 
     started_text: str
@@ -44,7 +46,7 @@ class Instance:
     problem: str = "worker not running"
     restarts: tuple[restarts_api.Restart, ...] | None = ()
     is_partial: bool = False
-    has_oom_journal: bool = True
+    journal_gap: str = ""
 
 
 def oom_kills(unit: dict[str, str]) -> int | None:
@@ -66,33 +68,56 @@ def oom_kills(unit: dict[str, str]) -> int | None:
     return procfs_api.fields(procfs_api.read(path / "memory.events")).get("oom_kill")
 
 
-def _journal_stamp(line: str) -> float | None:
-    """Read one JSON journal record's time.
+def _journal_record(line: str) -> tuple[float, str, str] | None:
+    """Read one JSON journal record's time, message and unit.
 
     Returns
     -------
-    float | None
-        Epoch seconds, or ``None`` for an unusable record.
+    tuple[float, str, str] | None
+        Epoch seconds, message and unit, or ``None`` for an unusable record.
     """
     try:
-        return int(json.loads(line)["__REALTIME_TIMESTAMP"]) / 1e6
+        record = json.loads(line)
+        stamp = int(record["__REALTIME_TIMESTAMP"]) / 1e6
+        message = record["MESSAGE"]
+        unit = record.get("USER_UNIT", "")
     except ValueError, KeyError, TypeError:
         return None
+    return (stamp, message, unit) if isinstance(message, str) else None
 
 
-def _journal_kills(timeout: float) -> list[float] | None:
+def _journal_kills(timeout: float) -> tuple[list[float], str]:
     """Read when the service manager noted OOM kills in the unit.
 
     Returns
     -------
-    list[float] | None
-        Kill times, or ``None`` when the journal probe failed.
+    tuple[list[float], str]
+        Kill times, and the journal's gap: ``""``, ``unavailable`` when the
+        probe failed, or ``incomplete`` when it returned as many records as it
+        may, so older ones may be missing.
     """
     output = activity_api.journal_output(command_api.LODY_OOM_JOURNAL, timeout)
     if output is None:
-        return None
-    stamps = (_journal_stamp(line) for line in output.splitlines())
-    return [stamp for stamp in stamps if stamp is not None]
+        return [], "unavailable"
+    lines = output.splitlines()
+    records = [record for line in lines if (record := _journal_record(line))]
+    is_full = len(lines) >= command_api.LODY_OOM_RECORDS
+    kills = restarts_api.genuine_kills(
+        [
+            stamp
+            for stamp, message, unit in records
+            if unit == command_api.UNITS[0] and "killed by the OOM killer" in message
+        ],
+        [
+            stamp
+            for stamp, message, _ in records
+            if message.startswith("Reloading finished")
+        ],
+        min((stamp for stamp, _, _ in records), default=-math.inf)
+        if is_full
+        else -math.inf,
+    )
+    return kills, "incomplete" if is_full else ""
 
 
 def _midnight(now: float) -> float:
@@ -123,13 +148,13 @@ def _with_restarts(
     if logs.failed and not logs.read:
         return dataclasses.replace(instance, restarts=None)
     found = restarts_api.parse_restarts(logs.text, since)
-    kills = _journal_kills(timeout) if found else []
-    evidence = restarts_api.OomEvidence(tuple(kills or ()), rose_during)
+    kills, gap = _journal_kills(timeout) if found else ([], "")
+    evidence = restarts_api.OomEvidence(tuple(kills), rose_during)
     return dataclasses.replace(
         instance,
         restarts=tuple(restarts_api.attribute(found, evidence)),
         is_partial=bool(logs.failed or logs.truncated),
-        has_oom_journal=kills is not None,
+        journal_gap=gap,
     )
 
 
@@ -258,7 +283,7 @@ def _restarts_text(instance: Instance) -> str:
         f"{_moment(restart.at):%H:%M} {restart.cause}"
         for restart in restarts[-LISTED_RESTARTS:]
     )
-    gap = "" if instance.has_oom_journal else "; OOM journal unavailable"
+    gap = f"; OOM journal {instance.journal_gap}" if instance.journal_gap else ""
     return f" ({count} {noun} today: {listed}{gap})"
 
 
