@@ -220,9 +220,10 @@ earlier content was not scanned.
 
 The Claude and Codex rows count turns from native lifecycle evidence, not from
 process names. Ambiguity (several live processes sharing a working directory,
-or an unmeasurable write time) yields unknown, and an unfinished child older
-than its completed parent is stale. Other processes' arguments and conversation
-text are never read into a row.
+or an unmeasurable write time) yields unknown, and an unfinished Claude child
+no newer than its completed parent is stale. Codex rollouts are classified by
+their own evidence and write time, without a parent comparison. Other
+processes' arguments and conversation text are never read into a row.
 
 ## 7. Failure modes and limits
 

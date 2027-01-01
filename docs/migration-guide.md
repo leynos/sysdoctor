@@ -60,11 +60,11 @@ row text inside `assessments` changes.
 | --------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `active`  | `working`                                                        | Unfinished turn, transcript written in the last 10 minutes             |
 | `active`  | `quiet >10m`                                                     | Unfinished turn with no recent write: a long tool call, or a dead turn |
-| `active`  | `stale` (sub-agents)                                             | Unfinished, but the parent finished later, or the child is a day quiet |
+| `active`  | `stale` (sub-agents)                                             | Unfinished and a day quiet, or (Claude) the parent finished later      |
 | `idle`    | `idle` (top-level), `finished <24h` (sub-agents)                 | The last reply ended normally                                          |
 | `idle`    | `ended early`, `ended early <24h` (sub-agents)                   | API error, `max_tokens`, or an aborted Codex turn                      |
-| `idle`    | `history >24h` (sub-agents)                                      | Finished or ended more than a day ago                                  |
-| `unknown` | `unknown`, or `stale` for a child older than its finished parent | No readable lifecycle evidence, or an abandoned child                  |
+| `idle`    | `history >24h` (sub-agents)                                      | Finished or ended, and not written for more than a day                 |
+| `unknown` | `unknown`, or `stale` for a child older than its finished parent | No readable lifecycle evidence, or (Claude) an abandoned child         |
 
 _Table 2: How the old agent labels map onto the new states._
 

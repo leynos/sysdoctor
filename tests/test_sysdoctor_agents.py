@@ -104,6 +104,31 @@ def test_codex_agents_share_workers_without_counting_completed_children(
     )
 
 
+@pytest.mark.parametrize(
+    ("event", "state"),
+    [("task_started", "stale"), ("task_complete", "history")],
+)
+def test_a_codex_child_ages_by_its_own_role(
+    tmp_path: Path, event: str, state: str
+) -> None:
+    """A day of silence means something else for a child than for a thread."""
+    owner = _process(tmp_path / "proc", 20, "codex")
+    path = tmp_path / "sessions" / "rollout-child.jsonl"
+    source = {"subagent": {"thread_spawn": {}}}
+    _rollout(
+        path,
+        [
+            {"type": "session_meta", "payload": {"source": source}},
+            {"type": "event_msg", "payload": {"type": event}},
+        ],
+        quiet=25 * HOUR,
+    )
+    (owner / "fd" / "0").symlink_to(path)
+    assert _nonzero(_inventory(tmp_path)["codex"], "sub") == {state: 1}, (
+        "the rollout's role reaches the turn rules"
+    )
+
+
 def test_claude_completed_parent_makes_unfinished_older_children_stale(
     tmp_path: Path,
 ) -> None:
