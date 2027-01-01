@@ -89,8 +89,9 @@ text.
 it down, so tests fix the clock and set transcript modification times around it.
 
 `transcripts.py` reads the evidence. `native_record(path, kind)` returns the
-newest lifecycle evidence with its record time in epoch seconds, or `None` when
-the stamp is missing, unreadable or has no offset. `quiet_for(path, now)`
+newest lifecycle evidence and its record time as a pair. The time is in epoch
+seconds, or `None` when the stamp is missing, unreadable or has no offset;
+without any evidence the pair is `("unknown", None)`. `quiet_for(path, now)`
 returns the seconds since the last write, or `None` if the file cannot be dated.
 `observed_turn(path, kind, role, now)` combines the two through `turn_state`.
 
