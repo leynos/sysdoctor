@@ -165,11 +165,18 @@ def test_the_lody_instance_row_reports_the_unit_start_time(
 
 
 @pytest.mark.parametrize(
-    ("after", "window"), [(2, (100.0, 160.0)), (1, None)], ids=["rose", "unchanged"]
+    ("reads", "window"),
+    [
+        ((1, 2), (100.0, 160.0)),
+        ((1, 1), None),
+        ((None, 2), None),
+        ((1, None), None),
+    ],
+    ids=["rose", "unchanged", "no-first-read", "no-second-read"],
 )
 def test_the_oom_window_runs_from_the_first_counter_read_to_the_second(
     monkeypatch: pytest.MonkeyPatch,
-    after: int,
+    reads: tuple[int | None, int | None],
     window: tuple[float, float] | None,
 ) -> None:
     """Attribution gets both ends of the window, and only when the count rose."""
@@ -177,10 +184,10 @@ def test_the_oom_window_runs_from_the_first_counter_read_to_the_second(
     _stub_probes(monkeypatch)
     monkeypatch.setattr(dashboard_api, "_lody_instance", real_observation)
     seen: list[tuple[float, float] | None] = []
-    counts = iter([1, after])
+    counts = iter(reads)
     clock = [100.0]
 
-    def read_counter(_unit: dict[str, str]) -> int:
+    def read_counter(_unit: dict[str, str]) -> int | None:
         """Return the next scripted count."""
         return next(counts)
 
