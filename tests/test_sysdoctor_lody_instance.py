@@ -155,10 +155,13 @@ def _sources(proc: Path) -> instance_api.Sources:
 def _observe(
     proc: Path,
     rose: tuple[float, float] | None = None,
-    unit: dict[str, str] = UNIT,
+    unit: dict[str, str] | None = None,
 ) -> instance_api.Instance:
     """Observe the running unit against a fake procfs."""
-    return instance_api.observe(unit, 3, _sources(proc), instance_api.Moment(NOW, rose))
+    moment = instance_api.Moment(NOW, rose)
+    return instance_api.observe(
+        UNIT if unit is None else unit, 3, _sources(proc), moment
+    )
 
 
 def test_a_worker_launched_with_the_daemon_is_said_to_be(

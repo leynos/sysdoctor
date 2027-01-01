@@ -6,12 +6,16 @@ the rows that sample this machine.
 """
 
 import datetime as dt
+import io
 import json
 import os
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - replaced to show that nothing starts.
 import sys
+import time
 import types
 import typing as typ
 from pathlib import Path  # ruff: ignore[typing-only-standard-library-import] - pytest-bdd resolves step annotations at run time.
+from unittest import mock
 
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
@@ -33,7 +37,10 @@ from test_sysdoctor_lody_runner import RUNNER_PID, WORKER_PID
 
 import sysdoctor.command as command_api
 import sysdoctor.dashboard as dashboard_api
+import sysdoctor.lody_events as events_api
 import sysdoctor.lody_instance as instance_api
+import sysdoctor.lody_report as report_api
+import sysdoctor.lody_restarts as restarts_api
 import sysdoctor.procfs as procfs_api
 import sysdoctor.rows as rows_api
 
@@ -265,3 +272,28 @@ def test_the_whole_table_at_the_default_width(
     # The heading carries the moment of the run, which no fixture fixes.
     _heading, table = capsys.readouterr().out.split("\n", 1)
     assert table == snapshot, "the dashboard wraps at the default width"
+
+
+def test_the_report_words_an_observation_and_reads_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``render`` and ``as_json`` open no file, start nothing and read no clock."""
+    instance = instance_api.Instance(
+        "Tue 2026-12-08 10:00:00 CET",
+        daemon_started=DAEMON_STARTED,
+        worker=200,
+        worker_started=DAEMON_STARTED,
+        restarts=(restarts_api.Restart(CRASHED_AT, events_api.Cause.SIGNAL),),
+    )
+
+    refuse = mock.Mock(side_effect=AssertionError("the report looked outside"))
+    with monkeypatch.context() as patch:
+        patch.setattr(io, "open", refuse)
+        patch.setattr(os, "scandir", refuse)
+        patch.setattr(subprocess, "Popen", refuse)
+        patch.setattr(time, "time", refuse)
+        patch.setattr(time, "monotonic", refuse)
+        row = report_api.render(instance)
+        document = report_api.as_json(instance)
+    assert "signal" in row, row
+    assert document["worker"]["pid"] == 200, document

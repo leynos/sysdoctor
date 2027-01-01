@@ -16,6 +16,7 @@ import sysdoctor.rows as rows_api
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    from pathlib import Path
 
 OTHER = "/srv"
 _INSTANCE = instance_api.Instance()
@@ -229,3 +230,28 @@ def test_the_observation_decides_whether_the_counter_rose(
         instance_api.CounterReading(160.0, last),
     )
     assert window == ((100.0, 160.0) if rose else None), counts
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ({"ControlGroup": "/lody"}, "oom 3\noom_kill 2\n", 2),
+        ({"ControlGroup": "/lody"}, "oom 3\n", None),
+        ({}, "oom_kill 2\n", None),
+    ],
+    ids=["counted", "no-counter", "no-cgroup"],
+)
+def test_the_oom_counter_is_read_from_the_units_cgroup(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    case: tuple[dict[str, str], str, int | None],
+) -> None:
+    """The real reader, on a ``memory.events`` file."""
+    unit, events, expected = case
+    (tmp_path / "memory.events").write_text(events, encoding="utf-8")
+    monkeypatch.setattr(
+        instance_api.unit_api,
+        "cgroup",
+        lambda found: tmp_path if found.get("ControlGroup") else None,
+    )
+    assert instance_api.oom_kills(unit) == expected, unit

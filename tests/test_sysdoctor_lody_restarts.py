@@ -202,7 +202,7 @@ _TWICE = kills_api.NoticeHistory(notices=(100.0, 200.0))
             kills_api.NoticeHistory(notices=(100.0,), complete_from=99.5),
             None,
             ([], "INCOMPLETE"),
-            id="full-read",
+            id="cut-read-is-incomplete",
         ),
     ],
 )
@@ -250,3 +250,32 @@ def test_what_may_be_shown_of_a_days_restarts(
     """Only a whole pass gives a count that is exact and rules restarts out."""
     shown = restarts_api.shown(restarts_api.Coverage[seen], _ONE)
     assert (shown.listed, shown.is_partial, shown.complete) == expected, seen
+
+
+@pytest.mark.parametrize(
+    ("gap", "expected"),
+    [(restarts_api.LAUNCH_SECONDS, True), (restarts_api.LAUNCH_SECONDS + 0.5, False)],
+    ids=["at-the-limit", "past-it"],
+)
+def test_the_launch_window_includes_its_edge(gap: float, *, expected: bool) -> None:
+    """A worker that started exactly the limit after the daemon is its launch."""
+    shown = restarts_api.infers_first_worker(DAEMON, DAEMON + gap, (), DAY)
+    assert shown is expected, gap
+
+
+@pytest.mark.parametrize(
+    ("offset", "cause"),
+    [
+        pytest.param(-restarts_api.OOM_LAG_SECONDS, "OOM_KILL", id="lag-edge"),
+        pytest.param(-restarts_api.OOM_LAG_SECONDS - 0.5, "SIGNAL", id="past-lag"),
+        pytest.param(restarts_api.OOM_LEAD_SECONDS, "OOM_KILL", id="lead-edge"),
+        pytest.param(restarts_api.OOM_LEAD_SECONDS + 0.5, "SIGNAL", id="past-lead"),
+    ],
+)
+def test_a_kill_explains_a_crash_up_to_each_edge(offset: float, cause: str) -> None:
+    """``offset`` is how long after the journalled kill the crash was logged."""
+    crash = restarts_api.Restart(100.0 + offset, events_api.Cause.SIGNAL)
+    evidence = restarts_api.OomEvidence(kills=(100.0,))
+    (labelled,) = restarts_api.attribute([crash], evidence)
+    assert isinstance(labelled.cause, events_api.Cause), labelled
+    assert labelled.cause.name == cause, offset
