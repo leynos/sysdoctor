@@ -76,9 +76,16 @@ accepts these shapes only:
 - `systemctl [--user] show UNIT... --property=<fixed list>` for the eleven fixed
   units.
 - `journalctl --user` for the Lody event-loop read, with a digits-only,
-  non-zero `_PID=` selector, for the Rust cleanup service's last 60 records,
-  and for the scratch sweep's last 20 summary lines. A summary counts only when
-  it was written since the sweep's last run started.
+  non-zero `_PID=` selector, and for the Rust cleanup service's last 60 records.
+- The scratch sweep's last 20 summary lines. A summary counts only when it was
+  written since the sweep's last run started.
+
+  ```bash
+  journalctl --user -u stale-scratch-sweep.service \
+    --grep '^(would remove|removed) [0-9]+ directories, about ' \
+    --no-pager -n 20 -o json --output-fields=MESSAGE
+  ```
+
 - The OOM notice read behind [restart attribution](#61-lody-memory):
 
   ```bash

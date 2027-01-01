@@ -33,8 +33,7 @@ and `sysdoctor-cargo-cache` commands.
   the pure working, quiet, stale, finished, ended early, and history states.
 - `mold.py` samples mold linker activity.
 - `journal.py` reads one exported journal record.
-- `timers.py` reports the scratch-sweep and uv-cache-prune timers, and
-  `command_journals.py` holds the fixed journal reads.
+- `timers.py` reports the scratch-sweep and uv-cache-prune timers.
 - `activity.py` reads log, indexing, and cleanup activity.
 - `log_stamps.py` reads the timestamp that leads a log line.
 - `lody.py`, `lody_wasm.py`, `lody_worker.py`, `lody_argv.py`,
