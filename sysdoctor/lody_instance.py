@@ -100,7 +100,7 @@ def _reload_doubt(timeout: float) -> str:
     """
     output = activity_api.journal_output(command_api.LODY_RELOAD_CHECK, timeout)
     if output is None:
-        return "cannot tell: reload check failed"
+        return "cannot tell: unavailable"
     if any(_journal_record(line) for line in output.splitlines()):
         return ""
     return "cannot tell: no reload record"

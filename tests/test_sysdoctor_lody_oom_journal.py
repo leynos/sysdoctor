@@ -118,7 +118,7 @@ def test_the_start_of_a_reload_does_not_discredit_a_notice(
         ),
         pytest.param(
             ((60, 3), None),
-            ("signal; OOM journal cannot tell: reload check failed)", True),
+            ("signal; OOM journal cannot tell: unavailable)", True),
             id="two-and-the-check-fails",
         ),
     ],
@@ -148,6 +148,45 @@ def test_notices_without_a_reload_record_since_yesterday(
     assert (command_api.LODY_RELOAD_CHECK in calls) is checked, (
         "the second read happens only for repeated notices"
     )
+
+
+@pytest.mark.parametrize(
+    ("boot", "cause"),
+    [
+        pytest.param(("Reloading finished in 90ms.",), "OOM kill", id="a-boot-line"),
+        pytest.param((), "signal", id="no-boot-line"),
+    ],
+)
+def test_two_real_kills_on_a_day_without_a_reload(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    boot: tuple[str, ...],
+    cause: str,
+) -> None:
+    """A reload line from earlier in the boot is enough to name both kills."""
+    first, second = _utc(8, 12, 0), _utc(8, 12, 30)
+    crashes = (_line(stamp, CRASH.format("signal")) for stamp in (first, second))
+    _logs(monkeypatch, tmp_path, *crashes)
+    _journal(
+        monkeypatch,
+        records=(_record(first - 3), _record(second - 3)),
+        boot=tuple(_record(_utc(6, 12, 0), text) for text in boot),
+    )
+    row = instance_api.render(_observe(_tree(tmp_path, second + 1)))
+    assert f"13:00 {cause}, 13:30 {cause}" in row, row
+
+
+def test_any_reload_line_since_yesterday_spares_the_second_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With a reload line already read, repeated notices need no check."""
+    crash = _utc(8, 12, 0)
+    _logs(monkeypatch, tmp_path, _line(crash, CRASH.format("signal")))
+    records = (_reloaded(crash - 90), _record(crash - 60), _record(crash - 3))
+    calls = _journal(monkeypatch, records=records)
+    row = instance_api.render(_observe(_tree(tmp_path, crash + 1)))
+    assert "13:00 OOM kill)" in row, row
+    assert command_api.LODY_RELOAD_CHECK not in calls, "no second read"
 
 
 def test_the_reload_check_reads_one_indexed_line_of_this_boot() -> None:

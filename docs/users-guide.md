@@ -234,17 +234,18 @@ shown with its exit may have been a kill, and `OOM journal incomplete` that it
 held more messages than one read takes.
 `OOM journal cannot tell: no reload record` means that there were several OOM
 messages and no reload line anywhere in this boot's journal, and
-`cannot tell: reload check failed` that the boot could not be read to find out.
-The reload lines are found by the name of a function inside systemd, which is
-not a public interface. A systemd release that renames it leaves repeated
-messages unchecked, and the row then says that it cannot tell. The manager
-repeats its OOM message after every daemon-reload, so a message within a second
-after a reload is ignored, as is a real kill in that second. Restarts come from
-`~/.lody/logs`: every log written today is read in full, however large, up to
-256 MiB and 10 seconds. `at least` means that a log could not be read or that
-one of those limits was reached; the times listed are then the latest of those
-seen, and newer restarts may be missing. `restarts today unavailable` means
-that none could be read.
+`cannot tell: unavailable` that the boot could not be read to find out. systemd
+writes those lines only for a daemon-reload, so a host that has not reloaded
+since it booted reads `cannot tell` for repeated messages, even when they are
+real kills. The lines are found by the name of a function inside systemd, which
+is not a public interface, so a release that renames it has the same effect.
+The manager repeats its OOM message after every daemon-reload, so a message
+within a second after a reload is ignored, as is a real kill in that second.
+Restarts come from `~/.lody/logs`: every log written today is read in full,
+however large, up to 256 MiB and 10 seconds. `at least` means that a log could
+not be read or that one of those limits was reached; the times listed are then
+the latest of those seen, and newer restarts may be missing.
+`restarts today unavailable` means that none could be read.
 
 In `--json`, `lody.daemon_started` and `lody.worker.started` are ISO 8601 times,
 `lody.worker.pid` is a process identifier, and `lody.worker.restarts` is a

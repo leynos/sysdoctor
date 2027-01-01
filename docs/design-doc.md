@@ -245,8 +245,10 @@ is normal, so one notice with no reload line since yesterday reads as a kill.
 Repeated notices with none cause a second read, of the newest line from that
 function in this boot. If there is one, the name still matches and the notices
 are kills. If there is none, or the read fails, the journal names no kill and
-the row says `OOM journal cannot tell`, with the reason. A rise in the cgroup
-counter still names a kill.
+the row says `OOM journal cannot tell`, with the reason. The function logs only
+reloads and re-executions, so a boot without either has no such line: repeated
+real kills there read as `cannot tell`. A rise in the cgroup counter still
+names a kill.
 
 `lody_restart_scan` reads the logs for that parser in its own pass. The shared
 8 MiB budget keeps only a log's newest part, which on a busy host hid the

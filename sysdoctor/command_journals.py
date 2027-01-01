@@ -9,7 +9,7 @@ LODY_OOM_RECORDS = 2000
 # outlasts a probe on a large journal. The ID is systemd's
 # SD_MESSAGE_UNIT_OUT_OF_MEMORY. "Reloading finished" has none, so it is found
 # by the function that logs it, an internal name: if a systemd release renames
-# it, reload lines go missing and repeated notices cannot be told from kills.
+# it, no line is read and repeated notices read as "cannot tell".
 LODY_OOM_JOURNAL = [
     "journalctl",
     "--user",
