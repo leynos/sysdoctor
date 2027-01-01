@@ -4,18 +4,23 @@ The Lody memory row falls back to the journal proxy in both cases, and names
 the cause only when the map could not be read.
 """
 
+import functools
 import sys
 from pathlib import Path
 
 import pytest
+from steps.marker_worker import add_marker_worker
 from test_sysdoctor_lody_memory import _line, _probe
 from test_sysdoctor_lody_runner import UNIT as RUNNER_UNIT
 from test_sysdoctor_lody_runner import _forbid_journal, _log_line, _logs, _tree
 
+import sysdoctor.agents as agents_api
 import sysdoctor.command as command_api
 import sysdoctor.dashboard as dashboard_api
 import sysdoctor.host as host_api
 import sysdoctor.lody as lody_api
+import sysdoctor.mold as mold_api
+import sysdoctor.procfs as procfs_api
 
 
 def _refuse_maps(monkeypatch: pytest.MonkeyPatch, error: type[OSError]) -> None:
@@ -114,12 +119,42 @@ def test_a_supervised_worker_without_a_map_keeps_its_log_readings(
     )
 
 
+def _write_marked_procfs(proc: Path) -> None:
+    """Give a fixture ``/proc`` a load and a Codex worker no real host has."""
+    add_marker_worker(proc)
+    (proc / "loadavg").write_text("9.87 6.54 3.21 1/1 4242\n", encoding="utf-8")
+
+
+def _read_from(monkeypatch: pytest.MonkeyPatch, proc: Path) -> None:
+    """Send every ``/proc`` read that ``dashboard.main`` makes to a fixture."""
+    read = procfs_api.read
+
+    def redirected(path: Path) -> str:
+        """Read the fixture's copy of a ``/proc`` file."""
+        if path.is_relative_to("/proc"):
+            path = proc / path.relative_to("/proc")
+        return read(path)
+
+    monkeypatch.setattr(procfs_api, "read", redirected)
+    # Their ``proc_root`` defaults are bound already, so pass the fixture in.
+    for module, name in (
+        (agents_api, "agent_inventory"),
+        (lody_api, "lody_memory"),
+        (mold_api, "mold_sample"),
+    ):
+        bound = functools.partial(getattr(module, name), proc_root=proc)
+        monkeypatch.setattr(module, name, bound)
+
+
 def test_the_printed_dashboard_names_an_unreadable_map(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The reason reaches the table that an operator reads."""
+    proc = tmp_path / "proc"
+    _write_marked_procfs(proc)
+    _read_from(monkeypatch, proc)
     # Above the kernel's largest process identifier, so no map can exist.
     unit = {"ActiveState": "active", "MainPID": "4999999"}
     monkeypatch.setattr(
@@ -135,5 +170,9 @@ def test_the_printed_dashboard_names_an_unreadable_map(
     )
     assert dashboard_api.main() == 0, "an unreadable map is not a failed run"
     printed = capsys.readouterr().out
-    row = next(line for line in printed.splitlines() if "Lody memory" in line)
-    assert "WASM map unavailable (not found); " in row, row
+    rows = {line.split("  ")[0].strip(): line for line in printed.splitlines()}
+    assert "load 9.87/6.54/3.21 " in rows["CPU"], "counters come from the fixture"
+    assert "top-level: 0 active, 0 idle, 1 unknown" in rows["Codex agents"], (
+        "the only Codex worker is the fixture's"
+    )
+    assert "WASM map unavailable (not found); " in rows["Lody memory"], printed

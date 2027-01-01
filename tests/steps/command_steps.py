@@ -16,10 +16,10 @@ from pathlib import Path
 
 import pytest
 from pytest_bdd import given, parsers, then, when
+from steps.marker_worker import add_marker_worker
 
 # Above the kernel's largest process identifier, so it has no map to read.
 ABSENT_PID = "4999999"
-MARKER_PID = "4242"
 
 
 def add_command(host: Path, name: str, script: str) -> None:
@@ -69,10 +69,7 @@ def procfs(tmp_path: Path) -> Path:
         The directory serving as the host's ``/proc``.
     """
     root = tmp_path / "proc"
-    worker = root / MARKER_PID
-    (worker / "fd").mkdir(parents=True)
-    (worker / "comm").write_text("codex\n", encoding="utf-8")
-    (worker / "stat").write_text(f"{MARKER_PID} (codex) S 1 0 0\n", encoding="utf-8")
+    add_marker_worker(root)
     return root
 
 
