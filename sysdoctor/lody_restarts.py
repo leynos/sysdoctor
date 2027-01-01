@@ -20,6 +20,7 @@ if typ.TYPE_CHECKING:
 
 OOM_KILL = "OOM kill"
 HEAP_BUDGET = "heap budget"
+OOM_DURING_HEAP = "OOM kill during heap restart"
 # How long before a crash line the kernel's kill may be journalled, and how long
 # after it the service manager's note about that kill may still arrive.
 OOM_LEAD_SECONDS = 10.0
@@ -227,7 +228,8 @@ def attribute(restarts: list[Restart], evidence: OomEvidence) -> list[Restart]:
     Returns
     -------
     list[Restart]
-        The same restarts; a planned one keeps its cause.
+        The same restarts. A kill explains a crash, and also a planned restart
+        that had not finished when it struck.
 
     Examples
     --------
@@ -235,8 +237,11 @@ def attribute(restarts: list[Restart], evidence: OomEvidence) -> list[Restart]:
     [Restart(at=105.0, cause='OOM kill')]
     """
     return [
-        Restart(restart.at, OOM_KILL)
-        if restart.cause != HEAP_BUDGET and _was_oom(restart.at, evidence)
+        Restart(
+            restart.at,
+            OOM_DURING_HEAP if restart.cause == HEAP_BUDGET else OOM_KILL,
+        )
+        if _was_oom(restart.at, evidence)
         else restart
         for restart in restarts
     ]

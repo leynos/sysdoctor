@@ -597,8 +597,12 @@ members = ["tests/test_sysdoctor_lody_instance.py", "tests/test_sysdoctor_buildl
 reason = "Unrelated one-line environment overrides: a test zone and a test cache location."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_sysdoctor_lody_oom_journal.py", "tests/test_sysdoctor_lody_restart_evidence.py"]
-reason = "Both modules import the same synthetic Lody host helpers and clock fixtures; their cases share no logic."
+members = ["tests/test_sysdoctor_lody_claims.py", "tests/test_sysdoctor_lody_oom_journal.py", "tests/test_sysdoctor_lody_restart_evidence.py"]
+reason = "Each module imports the same synthetic Lody host helpers and clock fixtures; their cases share no logic."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_lody_claims.py::test_json_names_the_oom_journal_gap", "tests/test_sysdoctor_lody_restart_evidence.py::test_a_failed_journal_probe_is_stated"]
+reason = "Both arrange one crash beside a journal that cannot be read; one pins the JSON field and the other the row."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_lody_oom_journal.py", "tests/test_sysdoctor_buildlimits_admission.py"]

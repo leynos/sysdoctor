@@ -8,15 +8,11 @@ without probing again.
 
 import dataclasses
 import datetime as dt
-import json
-import math
 import time
 import typing as typ
 from pathlib import Path
 
-import sysdoctor.activity as activity_api
-import sysdoctor.command as command_api
-import sysdoctor.command_journals as journals_api
+import sysdoctor.lody_journal as journal_api
 import sysdoctor.lody_restart_scan as scan_api
 import sysdoctor.lody_restarts as restarts_api
 import sysdoctor.lody_worker as worker_api
@@ -71,81 +67,6 @@ def oom_kills(unit: dict[str, str]) -> int | None:
     return procfs_api.fields(procfs_api.read(path / "memory.events")).get("oom_kill")
 
 
-def _journal_record(line: str) -> tuple[float, str, str] | None:
-    """Read one JSON journal record's time, message and unit.
-
-    Returns
-    -------
-    tuple[float, str, str] | None
-        Epoch seconds, message and unit, or ``None`` for an unusable record.
-    """
-    try:
-        record = json.loads(line)
-        stamp = int(record["__REALTIME_TIMESTAMP"]) / 1e6
-        message = record["MESSAGE"]
-        unit = record.get("USER_UNIT", "")
-    except ValueError, KeyError, TypeError:
-        return None
-    return (stamp, message, unit) if isinstance(message, str) else None
-
-
-def _reload_doubt(timeout: float) -> str:
-    """Ask whether any line from the reload function exists since boot.
-
-    Returns
-    -------
-    str
-        ``""`` when one does, so a day without reload lines was only a day
-        without reloads; otherwise why that cannot be told.
-    """
-    output = activity_api.journal_output(command_api.LODY_RELOAD_CHECK, timeout)
-    if output is None:
-        return "cannot tell: unavailable"
-    if any(_journal_record(line) for line in output.splitlines()):
-        return ""
-    return "cannot tell: no reload record"
-
-
-def _journal_kills(timeout: float) -> tuple[list[float], str]:
-    """Read when the service manager noted OOM kills in the unit.
-
-    Returns
-    -------
-    tuple[list[float], str]
-        Kill times, and the journal's gap: ``""``, ``unavailable`` when the
-        probe failed, ``cannot tell: ...`` when notices repeat and nothing
-        shows that reload lines can be read, or ``incomplete`` when
-        it returned as many records as it may, so older ones may be missing.
-    """
-    output = activity_api.journal_output(command_api.LODY_OOM_JOURNAL, timeout)
-    if output is None:
-        return [], "unavailable"
-    lines = output.splitlines()
-    records = [record for line in lines if (record := _journal_record(line))]
-    is_full = len(lines) >= journals_api.LODY_OOM_RECORDS
-    notices = [
-        stamp
-        for stamp, message, unit in records
-        if unit == command_api.UNITS[0] and "killed by the OOM killer" in message
-    ]
-    # Every other record comes from the function that logs reloads, which is
-    # matched by an internal name. With none, repeated notices may be repeats.
-    is_blind = not any(message.startswith("Reloading") for _, message, _ in records)
-    doubt = _reload_doubt(timeout) if is_blind and len(notices) > 1 else ""
-    if doubt:
-        return [], doubt
-    finished = [
-        stamp
-        for stamp, message, _ in records
-        if message.startswith("Reloading finished")
-    ]
-    oldest = min((stamp for stamp, _, _ in records), default=-math.inf)
-    kills = restarts_api.genuine_kills(
-        notices, finished, oldest if is_full else -math.inf
-    )
-    return kills, "incomplete" if is_full else ""
-
-
 def _midnight(now: float) -> float:
     """Return the start of the local day holding ``now``.
 
@@ -174,7 +95,7 @@ def _with_restarts(
     if logs.failed and not logs.read:
         return dataclasses.replace(instance, restarts=None)
     found = restarts_api.parse_restarts(logs.text, since)
-    kills, gap = _journal_kills(timeout) if found else ([], "")
+    kills, gap = journal_api.kills(timeout) if found else ([], "")
     evidence = restarts_api.OomEvidence(tuple(kills), rose_during)
     return dataclasses.replace(
         instance,
@@ -184,24 +105,42 @@ def _with_restarts(
     )
 
 
+def _unit_start(text: str) -> float | None:
+    """Read the unit's start, which systemd prints in the local zone.
+
+    Returns
+    -------
+    float | None
+        Epoch seconds, or ``None`` when the unit reports no start.
+    """
+    parts = text.split()
+    try:
+        _, day, clock, zone = parts
+        moment = time.strptime(f"{day} {clock}", "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    # The zone's name settles the hour that a clock change repeats.
+    # Standard time wins where a zone has one name for both.
+    summer = {time.tzname[1]: 1, time.tzname[0]: 0}.get(zone, -1)
+    return time.mktime((*moment[:8], summer))
+
+
 def _with_processes(instance: Instance, main_pid: str, proc_root: Path) -> Instance:
-    """Add the daemon's and worker's process facts to an observation.
+    """Add the worker's process facts to an observation.
 
     Returns
     -------
     Instance
-        The observation with start times, and the worker or why none is named.
+        The observation with the worker and its start, or why none is named.
     """
-    daemon = worker_api.start_time(main_pid, proc_root)
     worker = worker_api.resolve_worker(main_pid, proc_root)
     if worker.pid is None:
         problem = (
             "worker not running" if worker.missing else f"worker unknown: {worker.note}"
         )
-        return dataclasses.replace(instance, daemon_started=daemon, problem=problem)
+        return dataclasses.replace(instance, problem=problem)
     return dataclasses.replace(
         instance,
-        daemon_started=daemon,
         worker=int(worker.pid),
         worker_started=worker_api.start_time(worker.pid, proc_root),
     )
@@ -249,7 +188,8 @@ def observe(
     ``observe({"ActiveState": "failed"}, 3).problem`` is
     ``"worker not running"``.
     """
-    instance = Instance(unit.get("ExecMainStartTimestamp") or "unknown")
+    started = unit.get("ExecMainStartTimestamp") or ""
+    instance = Instance(started or "unknown", daemon_started=_unit_start(started))
     if not unit.get("ActiveState"):
         problem = "worker unknown: the unit could not be queried"
         instance = dataclasses.replace(instance, problem=problem)
@@ -270,6 +210,26 @@ def _moment(stamp: float) -> dt.datetime:
     return dt.datetime.fromtimestamp(stamp, dt.UTC).astimezone()
 
 
+def _is_the_first(instance: Instance, started: float, daemon: float | None) -> bool:
+    """Report whether this is still the worker that the daemon launched.
+
+    Only a whole scan that covers the daemon's life can show it: one that
+    began before today, or restarts since, leave it unshown.
+
+    Returns
+    -------
+    bool
+        Whether the worker started with the daemon and was not replaced.
+    """
+    if daemon is None or instance.restarts is None:
+        return False
+    if instance.is_partial:
+        return False
+    if started - daemon > LAUNCH_SECONDS or daemon < _midnight(time.time()):
+        return False
+    return not any(restart.at >= daemon for restart in instance.restarts)
+
+
 def _worker_text(instance: Instance) -> str:
     """Say when the worker started, or why none is named.
 
@@ -283,7 +243,7 @@ def _worker_text(instance: Instance) -> str:
     started, daemon = instance.worker_started, instance.daemon_started
     if started is None:
         return "worker start time unavailable"
-    if daemon is not None and started - daemon <= LAUNCH_SECONDS:
+    if _is_the_first(instance, started, daemon):
         return "worker started with the daemon"
     return f"worker started {_moment(started).strftime(STAMP_FORMAT)}"
 
@@ -294,15 +254,15 @@ def _restarts_text(instance: Instance) -> str:
     Returns
     -------
     str
-        A parenthesized note led by a space, or an empty string when a complete
-        scan found no restart.
+        A parenthesized note led by a space.
     """
     restarts = instance.restarts
     if restarts is None:
         return " (restarts today unavailable: Lody logs could not be read)"
     if not restarts:
-        partial = " (no restart seen today; Lody logs only partly read)"
-        return partial if instance.is_partial else ""
+        if instance.is_partial:
+            return " (no restart seen today; Lody logs only partly read)"
+        return " (0 restarts today)"
     count = f"{'at least ' if instance.is_partial else ''}{len(restarts)}"
     noun = "restart" if len(restarts) == 1 else "restarts"
     listed = ", ".join(
@@ -360,8 +320,9 @@ def as_json(instance: Instance) -> dict[str, typ.Any]:
     Returns
     -------
     dict[str, typing.Any]
-        ``daemon_started`` and ``worker``; unobserved values are ``None``, so a
-        failed read is never an empty restart list.
+        ``daemon_started``, ``oom_journal_gap`` and ``worker``; unobserved
+        values are ``None``, so a failed read is never an empty restart list.
+        The gap is ``None`` when the journal's evidence was whole or not needed.
 
     Examples
     --------
@@ -371,6 +332,7 @@ def as_json(instance: Instance) -> dict[str, typ.Any]:
     restarts = instance.restarts
     return {
         "daemon_started": _iso(instance.daemon_started),
+        "oom_journal_gap": instance.journal_gap or None,
         "worker": {
             "pid": instance.worker,
             "started": _iso(instance.worker_started),

@@ -96,6 +96,8 @@ filesystem as `/`), or that depends on row order.
 
 The `Lody instance` row used to start with `started`, giving only the unit's
 start time. It now starts with `daemon started`, followed by the worker's start
-and the worker's restarts for the day. `sysdoctor --json` gains a `lody`
-object; its other keys are unchanged. Update anything that matches the old row
-text. See [Lody instance](users-guide.md#lody-instance).
+and the worker's restarts for the day. `sysdoctor --json` gains a `lody` object
+with `daemon_started`, `oom_journal_gap` and `worker`; its other keys are
+unchanged. The row always states the day's restarts, including
+`0 restarts today`. Update anything that matches the old row text. See
+[Lody instance](users-guide.md#lody-instance).

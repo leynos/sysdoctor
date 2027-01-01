@@ -2,6 +2,7 @@
 # name: test_the_row_and_json_shape_are_stable[json]
   dict({
     'daemon_started': '2026-12-06T19:00:00+01:00',
+    'oom_journal_gap': None,
     'worker': dict({
       'pid': 200,
       'restarts': list([

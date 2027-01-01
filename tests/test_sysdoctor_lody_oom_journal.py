@@ -217,7 +217,9 @@ def test_many_kills_without_a_crash_line_are_not_restarts(
     calls = _journal(monkeypatch, *(_utc(8, 12, minute) for minute in range(20)))
     observed = _observe(_tree(tmp_path))
     assert observed.restarts == (), "only Lody's log lines record restarts"
-    assert "restart" not in instance_api.render(observed), "and the row says none"
+    assert "(0 restarts today)" in instance_api.render(observed), (
+        "and the row says none"
+    )
     assert not calls, "there is no crash to attribute"
 
 

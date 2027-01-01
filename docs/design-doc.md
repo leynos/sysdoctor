@@ -203,11 +203,13 @@ allowed four modules.
 ### 6.1. Lody memory
 
 When the unit's `MainPID` is the Lody supervisor, `lody_worker` resolves its
-worker: the single direct child whose command line ends in `start`. Zero or
-several candidates produce an unavailable row rather than a guess. The
-supervisor pipes the worker's console output, so the journal probe applies only
-to a directly launched worker; otherwise readings come from `~/.lody/logs`
-lines newer than the worker's procfs start time.
+worker: the single direct child that runs the Lody CLI with `start`, whatever
+follows. The CLI is recognized by its path: the `lody` command, the packaged
+`lody/dist/index.js`, or a managed daemon's installed payload. Zero or several
+candidates produce an unavailable row rather than a guess. The supervisor pipes
+the worker's console output, so the journal probe applies only to a directly
+launched worker; otherwise readings come from `~/.lody/logs` lines newer than
+the worker's procfs start time.
 
 The log reader covers every recent log, including rotated `.log.gz` archives.
 `lody_archive.gzip_tail` streams an archive, keeps only its newest 8 MiB, and
@@ -219,11 +221,13 @@ content is a third state, distinct from a failed read, and the row says that
 earlier content was not scanned.
 
 `lody_instance.observe` builds the `Lody instance` row and the `lody` JSON
-object from one observation. `lody_restarts` is pure: it parses the runner's
-crash lines and the worker's heap-budget announcements, and attributes OOM
-kills from the unit journal and the rise of `memory.events` `oom_kill` across
-the dashboard's sample window. Only lines led by the writing component count,
-so quoted text in other log messages is not an event.
+object from one observation. The daemon's start is read once, from the unit's
+own property, and `lody_journal` reads the OOM journal. A kill at the exit of
+an announced heap restart is named with it. `lody_restarts` is pure: it parses
+the runner's crash lines and the worker's heap-budget announcements, and
+attributes OOM kills from the unit journal and the rise of `memory.events`
+`oom_kill` across the dashboard's sample window. Only lines led by the writing
+component count, so quoted text in other log messages is not an event.
 
 The journal evidence is the user manager's own notice that the kernel's OOM
 killer took a process of the unit. The manager writes that notice again as each

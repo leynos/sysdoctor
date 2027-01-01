@@ -10,6 +10,7 @@ it never substitutes another process.
 """
 
 import dataclasses
+import itertools
 import os
 import re
 import typing as typ
@@ -26,7 +27,8 @@ WORKER_ARGUMENT = "start"
 # pathological host cannot stall the dashboard.
 SCAN_LIMIT = 100_000
 STAT_PARENT_INDEX = 1
-MIN_WORKER_ARGV = 2
+# Where the managed daemon installs each release of the CLI, one directory each.
+MANAGED_PAYLOADS = (".lody", "daemon-managed", "payloads")
 # Indexes count the fields after the command name: state, ppid, ... starttime.
 STAT_START_TICKS_INDEX = 19
 
@@ -77,15 +79,33 @@ def _parent_of(stat: str) -> str | None:
     return fields[STAT_PARENT_INDEX] if len(fields) > STAT_PARENT_INDEX else None
 
 
-def _is_worker_argv(argv: list[str]) -> bool:
-    """Recognize ``node [flags] <lody> start``, the runner's worker launch.
+def _is_lody_cli(script: str) -> bool:
+    """Recognize the Lody CLI by the path it is run from.
 
     Returns
     -------
     bool
-        Whether the vector ends the way the runner's worker launch does.
+        Whether the path is the ``lody`` command, the packaged entry point, or
+        a payload that the managed daemon installed.
     """
-    return len(argv) >= MIN_WORKER_ARGV and argv[-1] == WORKER_ARGUMENT
+    parts = Path(script).parts
+    if parts[-1:] == ("lody",) or parts[-3:] == ("lody", "dist", "index.js"):
+        return True
+    return parts[-1:] == ("index.js",) and parts[-5:-2] == MANAGED_PAYLOADS
+
+
+def _is_worker_argv(argv: list[str]) -> bool:
+    """Recognize ``node [flags] <lody> start ...``, the runner's worker launch.
+
+    Returns
+    -------
+    bool
+        Whether the Lody CLI is run with ``start``, whatever follows.
+    """
+    return any(
+        _is_lody_cli(script) and command == WORKER_ARGUMENT
+        for script, command in itertools.pairwise(argv)
+    )
 
 
 def _argv_of(raw: str) -> list[str]:
@@ -105,7 +125,7 @@ def _classify(pid: str, runner: str, proc_root: Path) -> bool | None:
     Returns
     -------
     bool | None
-        Whether it is a child of the runner ending in ``start``; ``None`` when
+        Whether it is a child of the runner running ``lody start``; ``None`` when
         procfs refused a read that was needed to decide.
     """
     stat = _read_entry(proc_root / pid / "stat")

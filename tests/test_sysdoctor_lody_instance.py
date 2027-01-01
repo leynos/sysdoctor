@@ -162,13 +162,15 @@ def test_a_worker_launched_with_the_daemon_is_said_to_be(
     """Without a restart there is no restart note and no journal query."""
     _logs(monkeypatch, tmp_path, _line(_utc(8, 9, 0), STARTED))
     calls = _journal(monkeypatch)
-    row = instance_api.render(_observe(_tree(tmp_path, DAEMON_START + 1)))
-    assert row.startswith("daemon started Sun 2026-12-06 19:00:00 CET; "), (
+    # Today, so that the scan of today's restarts covers the daemon's life.
+    unit = UNIT | {"ExecMainStartTimestamp": "Tue 2026-12-08 10:00:00 CET"}
+    proc = _tree(tmp_path, _utc(8, 9, 0) + 1)
+    row = instance_api.render(instance_api.observe(unit, 3, None, proc))
+    assert row.startswith("daemon started Tue 2026-12-08 10:00:00 CET; "), (
         "the unit's own start leads"
     )
-    assert row.endswith(f"; worker started with the daemon{ROW_END}"), (
-        "an unrestarted worker needs no second timestamp"
-    )
+    ending = f"; worker started with the daemon (0 restarts today){ROW_END}"
+    assert row.endswith(ending), "an unrestarted worker needs no second timestamp"
     assert not calls, "there is no crash to attribute"
 
 
@@ -230,10 +232,10 @@ def test_a_planned_heap_restart_counts_once(
         tmp_path,
         *(_line(start + index, text) for index, text in enumerate(lines)),
     )
-    _journal(monkeypatch, start)
+    _journal(monkeypatch)
     row = instance_api.render(_observe(_tree(tmp_path, start + 3)))
     assert "(1 restart today: 13:00 heap budget)" in row, (
-        "a planned restart is neither doubled nor called an OOM kill"
+        "a planned restart is counted once"
     )
 
 

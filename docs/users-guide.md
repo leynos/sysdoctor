@@ -211,11 +211,14 @@ daemon started Sun 2026-12-06 22:00:01 CET; worker started Mon 2026-12-07 17:47:
 not rates
 ```
 
-A worker that started within a minute of the daemon is shown as
-`worker started with the daemon`. `worker not running` means that no worker
-exists: the unit is not active, or its runner has none because it is between
-restarts or has given up. `worker unknown` gives the reason why no process
-could be named, for example two candidates.
+`worker started with the daemon` is used only when the daemon started today,
+the worker started within a minute of it, and a complete scan of today's logs
+shows no restart since. Otherwise the row gives the worker's start time.
+`0 restarts today` follows a complete scan that found none.
+`worker not running` means that no worker exists: the unit is not active, or
+its runner has none because it is between restarts or has given up.
+`worker unknown` gives the reason why no process could be named, for example
+two candidates.
 
 A cause is one of:
 
@@ -224,6 +227,7 @@ A cause is one of:
   around a sample window in which the cgroup's `oom_kill` counter rose;
 - `heap budget`: a restart that the worker announced to reclaim its
   WebAssembly heap;
+- `OOM kill during heap restart`: such a restart with OOM evidence at its exit;
 - `exit code N` or `signal`: what the runner reported, when nothing shows an
   OOM kill.
 
@@ -239,20 +243,24 @@ writes those lines only for a daemon-reload, so a host that has not reloaded
 since it booted reads `cannot tell` for repeated messages, even when they are
 real kills. The lines are found by the name of a function inside systemd, which
 is not a public interface, so a release that renames it has the same effect.
-The manager repeats its OOM message after every daemon-reload, so a message
-within a second after a reload is ignored, as is a real kill in that second.
-Restarts come from `~/.lody/logs`: every log written today is read in full,
-however large, up to 256 MiB and 10 seconds. `at least` means that a log could
-not be read or that one of those limits was reached; the times listed are then
-the latest of those seen, and newer restarts may be missing.
-`restarts today unavailable` means that none could be read.
+`cannot tell` appears only for repeated messages. After such a rename, a single
+message that repeats an older kill can read as a new one. The manager repeats
+its OOM message after every daemon-reload, so a message within a second after a
+reload is ignored, as is a real kill in that second. Restarts come from
+`~/.lody/logs`: every log written today is read in full, however large, up to
+256 MiB and 10 seconds. `at least` means that a log could not be read or that
+one of those limits was reached; the times listed are then the latest of those
+seen, and newer restarts may be missing. `restarts today unavailable` means
+that none could be read.
 
-In `--json`, `lody.daemon_started` and `lody.worker.started` are ISO 8601 times,
-`lody.worker.pid` is a process identifier, and `lody.worker.restarts` is a
-list of `{"at": ..., "cause": ...}` objects for the current local day.
-Unobserved values are `null`: a `null` list means that the logs could not be
-read, not that there were no restarts. `lody.worker.restarts_complete` is
-`false` when the list may be missing entries.
+In `--json`, `lody.daemon_started` is the daemon start that the row shows. It
+and `lody.worker.started` are ISO 8601 times. `lody.oom_journal_gap` is `null`
+when the OOM journal's evidence was whole or was not needed, and otherwise the
+text that follows `OOM journal` in the row. `lody.worker.pid` is a process
+identifier, and `lody.worker.restarts` is a list of `{"at": ..., "cause": ...}`
+objects for the current local day. Unobserved values are `null`: a `null` list
+means that the logs could not be read, not that there were no restarts.
+`lody.worker.restarts_complete` is `false` when the list may be missing entries.
 
 ### CodeGraph activity
 
