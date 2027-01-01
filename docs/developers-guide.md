@@ -108,6 +108,12 @@ selected `python_version`, with 3.12 as the minimum supported version. The DF12
 Python Lints v0.4.0, Ambrleaks, Skylos, Vulture, and duplication tools run as
 isolated tools on Python 3.14.
 
+`make interrogate` prints Interrogate's verbose report and fails on any
+`MISSED` row. The percentage alone is not enough, because it is rounded to one
+decimal place and can pass a lone undocumented definition. `INTERROGATE`,
+`INTERROGATE_TARGETS` and `INTERROGATE_FLAGS` override the command, the paths
+and the options.
+
 With default Git source discovery, `fmt`, `check-fmt`, `lint-python`, and
 `typecheck` stop with a diagnostic before running tools if Git or repository
 metadata is unavailable. GNU Make 4.2 or newer captures one Git result and

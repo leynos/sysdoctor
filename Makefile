@@ -44,7 +44,7 @@ PYLINT_TARGETS ?= $(PYTHON_TARGETS)
 PYLINT = $(UV_ENV) $(UV) tool run --managed-python --python $(PYLINT_PYTHON) --from 'pylint==$(PYLINT_VERSION)' pylint
 
 
-.PHONY: help all audit clean build build-release lint lint-python fmt check-fmt \
+.PHONY: interrogate help all audit clean build build-release lint lint-python fmt check-fmt \
         check-python-sources \
         markdownlint nixie spelling test typecheck dead-code duplication install-nose lint-actions validate $(TOOLS) $(VENV_TOOLS)
 
@@ -135,9 +135,25 @@ check-fmt: check-python-sources build $(MDTABLEFIX) ## Verify formatting
 
 lint: lint-python dead-code duplication lint-actions yamllint ## Run linters
 
+INTERROGATE ?= $(UV_ENV) $(UV) run interrogate
+INTERROGATE_TARGETS ?= $(PYTHON_TARGETS)
+# Level 2 prints a MISSED row for each undocumented definition. The recipe fails
+# on such a row, because the rounded percentage can pass a lone gap.
+INTERROGATE_FLAGS ?= -vv --fail-under 100
+
+interrogate: check-python-sources ## Enforce complete Python docstring coverage
+	@report="$$($(INTERROGATE) $(INTERROGATE_FLAGS) $(INTERROGATE_TARGETS))"; \
+	  status=$$?; \
+	  printf '%s\n' "$$report"; \
+	  test "$$status" -eq 0 || exit "$$status"; \
+	  if printf '%s\n' "$$report" | grep -q '| *MISSED *|'; then \
+	    printf '%s\n' 'interrogate: undocumented definitions remain; see the MISSED rows above' >&2; \
+	    exit 1; \
+	  fi
+
 lint-python: check-python-sources build ## Run Python linters
 	$(RUFF) check $(PYTHON_TARGETS)
-	$(UV_ENV) $(UV) run interrogate --fail-under 100 $(PYTHON_TARGETS)
+	$(MAKE) interrogate
 	$(PYLINT) $(PYLINT_TARGETS)
 	$(DF12_PYLINT) $(PYTHON_TARGETS)
 	$(AMBRLEAKS) tests
