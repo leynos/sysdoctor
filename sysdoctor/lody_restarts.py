@@ -136,8 +136,9 @@ def find_restarts(
     and the start that follows it adds nothing. The same retry published again,
     with no spawn or start between, is the same exit. A heap restart that the
     worker announced is one with the exit or the start that follows, and is not
-    a restart until then; a restart request that follows keeps its own cause. A worker start that nothing explains is one too, with
-    an unknown cause, unless it is the first after the daemon's own start.
+    a restart until then; a restart request that follows keeps its own cause. A
+    worker start that nothing explains is one too, with an unknown cause,
+    unless it is the first after the daemon's own start.
 
     Parameters
     ----------
