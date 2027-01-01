@@ -148,6 +148,14 @@ modules split by what they may touch:
 - `lody_report.py` words an `Instance` as the row and as JSON, including every
   cause, worker problem and journal gap, and probes nothing.
 
+Two helpers in `activity.py` are shared.
+`activity.journal_output(argv, timeout)` is the shared journal read, used by
+the indexing probe and the OOM reads: it returns the records, an empty string
+when nothing matched, or `None` when the probe failed.
+`activity.scan_logs(cutoff, directory)` lists the logs modified since `cutoff`
+in `directory`, which defaults to `~/.lody/logs`; the restart scan passes the
+directory from its `Sources`.
+
 `tests/features/lody_instance.feature` runs the whole command over fixtures.
 
 ## Static analysis exceptions

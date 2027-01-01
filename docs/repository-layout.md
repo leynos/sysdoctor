@@ -18,6 +18,8 @@ and `sysdoctor-cargo-cache` commands.
 
 - `command.py` owns every external read and its argument allowlist, including
   `companion_command`, which builds the one accepted companion vector.
+- `command_journals.py` holds the fixed journal vectors that `command.py`
+  allowlists.
 - `procfs.py` reads procfs and cgroup text, and `host.py` reads host and systemd
   state.
 - `units.py` renders unit and cgroup rows.
