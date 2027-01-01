@@ -4,7 +4,7 @@ The module attributes a project's transcripts to the live Claude process that
 owns the working directory, and keeps ambiguous or stale child evidence
 explicitly unknown rather than reporting it as running work.
 
-It reads transcripts through ``transcripts`` and applies the parent rule from
+It reads transcripts through ``transcripts`` and takes each child's state from
 ``turns``. ``agents`` builds a ``Scan`` and calls ``owned_counts`` for each
 Claude worker.
 """
@@ -44,12 +44,12 @@ def _claude_counts(process: Path, scan: Scan, counts: dict[str, int]) -> None:
         # all the evidence there is; recency separates current work from
         # history the session has accumulated since it started.
         for child in root.with_suffix("").glob("subagents/*.jsonl"):
-            child_state, record = transcript_api.observed_turn(
-                child, "claude", "sub", scan.now
+            state = turn_api.child_state(
+                transcript_api.native_record(child, "claude"),
+                transcript_api.quiet_for(child, scan.now),
+                parent,
             )
-            if turn_api.abandoned_by_parent(parent, record):
-                child_state = "stale"
-            counts[f"sub_{child_state}"] += 1
+            counts[f"sub_{state}"] += 1
     except OSError:
         counts["top_unknown"] += 1
 

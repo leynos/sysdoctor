@@ -24,7 +24,8 @@ and `sysdoctor-cargo-cache` commands.
 
 ## Dashboard sections
 
-- `rows.py` builds the dashboard rows from one bounded snapshot.
+- `rows.py` builds the dashboard rows, including the disk and pressure rows,
+  from the dashboard's bounded snapshot and each section's own probes.
 - `agents.py`, `claude.py`, and `transcripts.py` count native agent turns from
   lifecycle evidence, and `turns.py` turns that evidence and write recency into
   the pure working, quiet, stale, finished, ended early, and history states.

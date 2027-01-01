@@ -170,7 +170,8 @@ def _agent_row(counts: dict[str, int]) -> str:
     str
         Human-readable counts of observed agent turn states.
     """
-    quiet = f"quiet >{turn_api.AGENT_QUIET_SECONDS // 60}m"
+    at_least = "\N{GREATER-THAN OR EQUAL TO}"
+    quiet = f"quiet {at_least}{turn_api.AGENT_QUIET_SECONDS // 60}m"
     labels = {
         "top": (
             ("working", "working"),
@@ -186,7 +187,7 @@ def _agent_row(counts: dict[str, int]) -> str:
             ("finished", "finished <24h"),
             ("ended_early", "ended early <24h"),
             ("unknown", "unknown"),
-            ("history", "history >24h"),
+            ("history", f"history {at_least}24h"),
         ),
     }
     return "; ".join(

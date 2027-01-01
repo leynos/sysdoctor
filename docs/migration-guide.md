@@ -59,11 +59,11 @@ row text inside `assessments` changes.
 | Old label | New label                                                        | Meaning                                                                |
 | --------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `active`  | `working`                                                        | Unfinished turn, transcript written in the last 10 minutes             |
-| `active`  | `quiet >10m`                                                     | Unfinished turn with no recent write: a long tool call, or a dead turn |
+| `active`  | `quiet ≥10m`                                                     | Unfinished turn with no recent write: a long tool call, or a dead turn |
 | `active`  | `stale` (sub-agents)                                             | Unfinished and a day quiet, or (Claude) no newer than its ended parent |
 | `idle`    | `idle` (top-level), `finished <24h` (sub-agents)                 | The last reply ended normally                                          |
 | `idle`    | `ended early`, `ended early <24h` (sub-agents)                   | API error, `max_tokens`, or an aborted Codex turn                      |
-| `idle`    | `history >24h` (sub-agents)                                      | Finished or ended, and not written for more than a day                 |
+| `idle`    | `history ≥24h` (sub-agents)                                      | Finished or ended, and not written for a day or more                   |
 | `unknown` | `unknown`, or `stale` for a child no newer than its ended parent | No readable lifecycle evidence, or (Claude) an abandoned child         |
 
 _Table 2: How the old agent labels map onto the new states._
@@ -76,8 +76,8 @@ An API error or `max_tokens` reply used to count as idle. It now counts as
 quiet ones. Example of the new row:
 
 ```text
-Claude agents  top-level: 57 working, 4 quiet >10m, 5 idle, 1 ended early, 24 unknown; sub-agents: 14 working,
-               13 quiet >10m, 146 stale, 53 finished <24h, 5 ended early <24h, 0 unknown, 723 history >24h
+Claude agents  top-level: 57 working, 4 quiet ≥10m, 5 idle, 1 ended early, 24 unknown; sub-agents: 14 working,
+               13 quiet ≥10m, 146 stale, 53 finished <24h, 5 ended early <24h, 0 unknown, 723 history ≥24h
 ```
 
 The layout also changes in two places:

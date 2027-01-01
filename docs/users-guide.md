@@ -139,7 +139,7 @@ names its evidence:
 
 - **working:** the turn is unfinished and its transcript was written in the
   last 10 minutes.
-- **quiet >10m:** the turn is unfinished but its transcript has not been
+- **quiet ≥10m:** the turn is unfinished but its transcript has not been
   written for 10 minutes. A long tool call, an interrupted turn, and a dead
   turn all look like this.
 - **stale** (sub-agents only): the turn is unfinished and the child has been
@@ -150,8 +150,8 @@ names its evidence:
   normally.
 - **ended early:** the last reply was an API error or hit `max_tokens`, or a
   Codex turn was aborted. These are not counted as idle or finished.
-- **history >24h** (sub-agents only): a child that finished or ended early and
-  whose transcript was last written more than a day ago. Claude counts every
+- **history ≥24h** (sub-agents only): a child that finished or ended early and
+  whose transcript was last written a day or more ago. Claude counts every
   child transcript of a live session, and a long-running session retains
   hundreds of them, so history is shown apart from current activity.
 - **unknown:** no readable lifecycle evidence, or no write time where the

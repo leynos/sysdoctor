@@ -2,25 +2,21 @@
 
 import json
 import os
-import re
+import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
+from native_processes import add_process
 
 import sysdoctor.agents as agents_api
 import sysdoctor.turns as turns_api
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
 NOW = 2_000_000_000.0
 HOUR = 3600.0
-
-
-def _process(proc: Path, pid: int, name: str, parent: int = 1) -> Path:
-    """Create the procfs fields needed to identify a live native worker."""
-    path = proc / str(pid)
-    (path / "fd").mkdir(parents=True)
-    (path / "comm").write_text(name)
-    (path / "stat").write_text(f"{pid} ({name}) S {parent} 0 0")
-    return path
 
 
 def _rollout(path: Path, records: list[dict[str, object]], quiet: float = 0.0) -> None:
@@ -28,16 +24,6 @@ def _rollout(path: Path, records: list[dict[str, object]], quiet: float = 0.0) -
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(record) + "\n" for record in records))
     os.utime(path, (NOW - quiet, NOW - quiet))
-
-
-def _claude_root(tmp_path: Path, pid: int = 50) -> Path:
-    """Give one live Claude process a project directory and return its root path."""
-    process = _process(tmp_path / "proc", pid, "claude")
-    cwd = tmp_path / f"project-{pid}"
-    cwd.mkdir()
-    (process / "cwd").symlink_to(cwd)
-    slug = re.sub(r"[^a-zA-Z0-9_-]", "-", str(cwd))
-    return tmp_path / ".claude/projects" / slug / "root.jsonl"
 
 
 def _reply(stop_reason: str | None, stamp: str = "", **extra: object) -> dict:
@@ -70,10 +56,10 @@ def test_codex_agents_share_workers_without_counting_completed_children(
 ) -> None:
     """Count native threads rather than wrappers, retained children or zombies."""
     proc = tmp_path / "proc"
-    owner = _process(proc, 20, "codex", 10)
-    _process(proc, 10, "codex")  # Supervisor has no transcript of its own.
-    _process(proc, 30, "node", 20)
-    zombie = _process(proc, 40, "codex")
+    owner = add_process(proc, 20, "codex", 10)
+    add_process(proc, 10, "codex")  # Supervisor has no transcript of its own.
+    add_process(proc, 30, "node", 20)
+    zombie = add_process(proc, 40, "codex")
     (zombie / "stat").write_text("40 (codex) Z 1 0 0")
     for index, (source, event) in enumerate([
         ("cli", "task_started"),
@@ -109,7 +95,7 @@ def test_a_codex_child_ages_by_its_own_role(
     tmp_path: Path, event: str, state: str
 ) -> None:
     """A day of silence means something else for a child than for a thread."""
-    owner = _process(tmp_path / "proc", 20, "codex")
+    owner = add_process(tmp_path / "proc", 20, "codex")
     path = tmp_path / "sessions" / "rollout-child.jsonl"
     source = {"subagent": {"thread_spawn": {}}}
     _rollout(
@@ -127,10 +113,10 @@ def test_a_codex_child_ages_by_its_own_role(
 
 
 def test_claude_completed_parent_makes_unfinished_older_children_stale(
-    tmp_path: Path,
+    tmp_path: Path, claude_root: cabc.Callable[..., Path]
 ) -> None:
     """An unfinished child older than its finished parent is not running work."""
-    root = _claude_root(tmp_path)
+    root = claude_root()
     _rollout(root, [_reply("end_turn", "2026-01-01T02:00:00Z")], quiet=HOUR)
     _rollout(
         root.with_suffix("") / "subagents/agent-child.jsonl",
@@ -146,15 +132,17 @@ def test_claude_completed_parent_makes_unfinished_older_children_stale(
 
 def test_missing_native_records_are_unknown_instead_of_zero(tmp_path: Path) -> None:
     """Keep a live worker visible when runtime state cannot be read."""
-    _process(tmp_path / "proc", 60, "codex")
+    add_process(tmp_path / "proc", 60, "codex")
     assert _inventory(tmp_path)["codex"]["top_unknown"] == 1, (
         "missing native state must stay unknown"
     )
 
 
-def test_claude_children_split_by_recency_and_retention(tmp_path: Path) -> None:
+def test_claude_children_split_by_recency_and_retention(
+    tmp_path: Path, claude_root: cabc.Callable[..., Path]
+) -> None:
     """Separate live child work from quiet, stale and retained transcripts."""
-    root = _claude_root(tmp_path, 70)
+    root = claude_root(70)
     _rollout(root, [_reply("tool_use")])
     waiting = {"type": "user", "message": {"content": []}}
     children: dict[str, tuple[list[dict[str, object]], float]] = {
@@ -177,15 +165,15 @@ def test_claude_children_split_by_recency_and_retention(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("record", "quiet", "state"),
+    ("turn", "state"),
     [
-        (_reply("end_turn"), 0.0, "finished"),
-        (_reply("stop_sequence"), 0.0, "finished"),
-        (_reply("stop_sequence", isApiErrorMessage=True), 0.0, "ended_early"),
-        (_reply("max_tokens"), 0.0, "ended_early"),
-        (_reply("tool_use"), 60.0, "working"),
-        (_reply("tool_use"), 11 * 60.0, "quiet"),
-        (_reply(None), 30 * HOUR, "quiet"),
+        ((_reply("end_turn"), 0.0), "finished"),
+        ((_reply("stop_sequence"), 0.0), "finished"),
+        ((_reply("stop_sequence", isApiErrorMessage=True), 0.0), "ended_early"),
+        ((_reply("max_tokens"), 0.0), "ended_early"),
+        ((_reply("tool_use"), 60.0), "working"),
+        ((_reply("tool_use"), 11 * 60.0), "quiet"),
+        ((_reply(None), 30 * HOUR), "quiet"),
     ],
     ids=[
         "end-turn",
@@ -198,10 +186,14 @@ def test_claude_children_split_by_recency_and_retention(tmp_path: Path) -> None:
     ],
 )
 def test_claude_top_level_state_follows_metadata_and_recency(
-    tmp_path: Path, record: dict[str, object], quiet: float, state: str
+    tmp_path: Path,
+    turn: tuple[dict[str, object], float],
+    state: str,
+    claude_root: cabc.Callable[..., Path],
 ) -> None:
     """Classify a live process's turn from stop metadata and write recency."""
-    _rollout(_claude_root(tmp_path), [record], quiet)
+    record, quiet = turn
+    _rollout(claude_root(), [record], quiet)
     assert _nonzero(_inventory(tmp_path)["claude"], "top") == {state: 1}, (
         "a failed or truncated reply is not idle, and silence is not work"
     )
@@ -216,16 +208,18 @@ def test_agent_row_labels_live_and_historical_states_separately() -> None:
     }
     counts |= {"top_working": 2, "top_finished": 1, "sub_history": 1106}
     assert agents_api._agent_row(counts) == (
-        "top-level: 2 working, 0 quiet >10m, 1 idle, 0 ended early, 0 unknown; "
-        "sub-agents: 0 working, 0 quiet >10m, 0 stale, 0 finished <24h, "
-        "0 ended early <24h, 0 unknown, 1,106 history >24h"
+        "top-level: 2 working, 0 quiet ≥10m, 1 idle, 0 ended early, 0 unknown; "
+        "sub-agents: 0 working, 0 quiet ≥10m, 0 stale, 0 finished <24h, "
+        "0 ended early <24h, 0 unknown, 1,106 history ≥24h"
     ), "finished top-level turns read as idle; old child turns read as history"
 
 
-def test_unreadable_stop_reason_falls_back_to_an_older_record(tmp_path: Path) -> None:
+def test_unreadable_stop_reason_falls_back_to_an_older_record(
+    tmp_path: Path, claude_root: cabc.Callable[..., Path]
+) -> None:
     """A malformed assistant record cannot abort or decide the state."""
     _rollout(
-        _claude_root(tmp_path, 80),
+        claude_root(80),
         [
             {"type": "assistant", "message": {"stop_reason": "end_turn"}},
             {"type": "assistant", "message": {"stop_reason": []}},
@@ -240,10 +234,10 @@ def test_unreadable_stop_reason_falls_back_to_an_older_record(tmp_path: Path) ->
 def test_undecodable_process_name_cannot_abort_the_inventory(tmp_path: Path) -> None:
     """A damaged comm value is ignored while readable workers are counted."""
     proc = tmp_path / "proc"
-    damaged = _process(proc, 90, "codex")
+    damaged = add_process(proc, 90, "codex")
     (damaged / "comm").write_bytes(b"codex\xff")
     (damaged / "stat").write_bytes(b"90 (codex\xff) S 1 0 0")
-    healthy = _process(proc, 91, "codex")
+    healthy = add_process(proc, 91, "codex")
     rollout = tmp_path / "sessions/rollout-0.jsonl"
     _rollout(
         rollout,
@@ -259,10 +253,12 @@ def test_undecodable_process_name_cannot_abort_the_inventory(tmp_path: Path) -> 
     )
 
 
-def test_the_latest_lifecycle_record_decides_the_state(tmp_path: Path) -> None:
+def test_the_latest_lifecycle_record_decides_the_state(
+    tmp_path: Path, claude_root: cabc.Callable[..., Path]
+) -> None:
     """An older finished reply must not mask a turn that has since restarted."""
     _rollout(
-        _claude_root(tmp_path),
+        claude_root(),
         [_reply("end_turn", "2026-01-01T00:00:00Z"), _reply("tool_use")],
         quiet=60.0,
     )
@@ -273,7 +269,7 @@ def test_the_latest_lifecycle_record_decides_the_state(tmp_path: Path) -> None:
 
 def test_a_codex_session_header_is_not_lifecycle_evidence(tmp_path: Path) -> None:
     """Metadata after the last event must not hide it."""
-    process = _process(tmp_path / "proc", 20, "codex")
+    process = add_process(tmp_path / "proc", 20, "codex")
     path = tmp_path / "sessions/rollout-0.jsonl"
     _rollout(
         path,
@@ -290,10 +286,10 @@ def test_a_codex_session_header_is_not_lifecycle_evidence(tmp_path: Path) -> Non
 
 
 def test_a_child_newer_than_its_finished_parent_is_still_working(
-    tmp_path: Path,
+    tmp_path: Path, claude_root: cabc.Callable[..., Path]
 ) -> None:
     """Only a child the parent outlived is abandoned; a newer one is current."""
-    root = _claude_root(tmp_path)
+    root = claude_root()
     _rollout(root, [_reply("end_turn", "2026-01-01T01:00:00Z")], quiet=HOUR)
     _rollout(
         root.with_suffix("") / "subagents/agent-newer.jsonl",
@@ -306,43 +302,43 @@ def test_a_child_newer_than_its_finished_parent_is_still_working(
 
 
 @pytest.mark.parametrize(
-    ("parent", "child", "state"),
+    ("stamps", "state"),
     [
         pytest.param(
-            "2026-01-01T12:00:00.500Z",
-            "2026-01-01T12:00:00Z",
+            ("2026-01-01T12:00:00.500Z", "2026-01-01T12:00:00Z"),
             "stale",
             id="child-without-a-fraction-is-older",
         ),
         pytest.param(
-            "2026-01-01T12:00:00Z",
-            "2026-01-01T12:00:00.500Z",
+            ("2026-01-01T12:00:00Z", "2026-01-01T12:00:00.500Z"),
             "working",
             id="child-with-a-fraction-is-newer",
         ),
         pytest.param(
-            "2026-01-01T12:00:00Z",
-            "2026-01-01T13:30:00+02:00",
+            ("2026-01-01T12:00:00Z", "2026-01-01T13:30:00+02:00"),
             "stale",
             id="older-in-another-offset",
         ),
         pytest.param(
-            "2026-01-01T12:00:00Z",
-            "2026-01-01T11:30:00-02:00",
+            ("2026-01-01T12:00:00Z", "2026-01-01T11:30:00-02:00"),
             "working",
             id="newer-in-another-offset",
         ),
-        pytest.param("later", "earlier", "working", id="neither-parses"),
+        pytest.param(("later", "earlier"), "working", id="neither-parses"),
         pytest.param(
-            "2026-01-01T12:00:00Z", "2026-01-01", "working", id="child-has-no-zone"
+            ("2026-01-01T12:00:00Z", "2026-01-01"), "working", id="child-has-no-zone"
         ),
     ],
 )
 def test_parent_and_child_are_ordered_by_time_not_text(
-    tmp_path: Path, parent: str, child: str, state: str
+    tmp_path: Path,
+    stamps: tuple[str, str],
+    state: str,
+    claude_root: cabc.Callable[..., Path],
 ) -> None:
     """Order instants, and leave a child alone when either stamp cannot be read."""
-    root = _claude_root(tmp_path)
+    parent, child = stamps
+    root = claude_root()
     _rollout(root, [_reply("end_turn", parent)], quiet=HOUR)
     _rollout(
         root.with_suffix("") / "subagents/agent-child.jsonl",
@@ -355,10 +351,10 @@ def test_parent_and_child_are_ordered_by_time_not_text(
 
 
 def test_a_transcript_that_cannot_be_dated_is_unknown(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, claude_root: cabc.Callable[..., Path]
 ) -> None:
     """A write time lost between reading and measuring is not guessed."""
-    root = _claude_root(tmp_path)
+    root = claude_root()
     _rollout(root, [_reply("tool_use")], quiet=60.0)
     real_stat = Path.stat
     reads: list[Path] = []
@@ -371,15 +367,18 @@ def test_a_transcript_that_cannot_be_dated_is_unknown(
                 raise FileNotFoundError(path)
         return real_stat(path, **options)
 
-    monkeypatch.setattr(Path, "stat", vanishing)
-    assert _nonzero(_inventory(tmp_path)["claude"], "top") == {"unknown": 1}, (
+    with mock.patch.object(Path, "stat", autospec=True, side_effect=vanishing):
+        counts = _inventory(tmp_path)
+    assert _nonzero(counts["claude"], "top") == {"unknown": 1}, (
         "unmeasured recency is neither working nor quiet"
     )
 
 
-def test_the_inventory_leaves_transcripts_unmodified(tmp_path: Path) -> None:
+def test_the_inventory_leaves_transcripts_unmodified(
+    tmp_path: Path, claude_root: cabc.Callable[..., Path]
+) -> None:
     """Counting is a query: it must not rewrite or touch any transcript."""
-    root = _claude_root(tmp_path)
+    root = claude_root()
     _rollout(root, [_reply("tool_use")], quiet=60.0)
     before = root.read_bytes(), root.stat().st_mtime_ns
     _inventory(tmp_path)

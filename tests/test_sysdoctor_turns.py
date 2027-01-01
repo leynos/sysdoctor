@@ -44,6 +44,35 @@ def test_abandoned_by_parent_needs_an_older_unfinished_child(
     )
 
 
+@pytest.mark.parametrize(
+    ("child", "quiet", "parent", "state"),
+    [
+        (("unfinished", 1.0), 0.0, ("finished", 2.0), "stale"),
+        (("unfinished", 1.0), None, ("ended_early", 2.0), "stale"),
+        (("unfinished", 3.0), 0.0, ("finished", 2.0), "working"),
+        (("unfinished", 1.0), 0.0, ("unfinished", 2.0), "working"),
+        (("finished", 1.0), 0.0, ("finished", 2.0), "finished"),
+    ],
+    ids=[
+        "abandoned-though-just-written",
+        "abandoned-without-a-write-time",
+        "newer-than-its-parent",
+        "parent-still-running",
+        "child-ended",
+    ],
+)
+def test_a_child_state_weighs_its_parent_before_recency(
+    child: tuple[str, float | None],
+    quiet: float | None,
+    parent: tuple[str, float | None],
+    state: str,
+) -> None:
+    """The domain returns the state; no caller has to override it."""
+    assert turns_api.child_state(child, quiet, parent) == state, (
+        "a finished parent outlived only an older unfinished child"
+    )
+
+
 EVIDENCE = st.sampled_from(["unfinished", "finished", "ended_early", "unknown"])
 ROLES = st.sampled_from(["top", "sub"])
 QUIET = st.none() | st.floats(min_value=0.0, max_value=10**7, allow_nan=False)

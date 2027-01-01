@@ -1,8 +1,10 @@
 """Build the ``sysdoctor`` dashboard rows from one bounded snapshot.
 
 Each section owns its own builder, so a probe that fails marks only its own row
-unavailable. The builders never probe the host themselves; the dashboard hands
-them the snapshot it already gathered.
+unavailable. The dashboard hands the builders the unit properties, samples and
+companion snapshots it gathered once. A builder whose section needs more reads
+it itself, through the bounded probe modules or an injectable filesystem probe:
+load, Lody, agents, journals, cgroup counters, disks and pressure.
 """
 
 import dataclasses

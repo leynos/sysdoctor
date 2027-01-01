@@ -7,8 +7,8 @@ executing; the states describe what a transcript's metadata and write time
 show.
 
 This module imports nothing from ``sysdoctor``. ``transcripts`` reads the
-evidence and calls ``turn_state``, ``claude`` applies ``abandoned_by_parent``
-to a session's children, and ``agents`` counts the ``AGENT_STATES``.
+evidence and calls ``turn_state``, ``claude`` calls ``child_state`` for a
+session's children, and ``agents`` counts the ``AGENT_STATES``.
 """
 
 # An unfinished turn whose transcript has been written this recently is
@@ -110,13 +110,49 @@ def _unfinished_state(quiet: float, role: str) -> str:
     return "quiet"
 
 
+def child_state(
+    child: tuple[str, float | None],
+    quiet: float | None,
+    parent: tuple[str, float | None],
+) -> str:
+    """Classify a child turn, weighing its parent before its write recency.
+
+    Parameters
+    ----------
+    child : tuple[str, float | None]
+        The child's lifecycle evidence and last record time in epoch seconds.
+    quiet : float | None
+        Seconds since the child's transcript was written, or no evidence.
+    parent : tuple[str, float | None]
+        The parent's lifecycle evidence and last record time in epoch seconds.
+
+    Returns
+    -------
+    str
+        ``stale`` when ``abandoned_by_parent`` holds, else ``turn_state`` for a
+        child.
+
+    Examples
+    --------
+    A child its finished parent outlived is stale however recently written:
+
+    >>> child_state(("unfinished", 10.0), 1.0, ("finished", 20.0))
+    'stale'
+    >>> child_state(("unfinished", 30.0), 1.0, ("finished", 20.0))
+    'working'
+    """
+    if abandoned_by_parent(parent, child):
+        return "stale"
+    return turn_state(child[0], quiet, "sub")
+
+
 def abandoned_by_parent(
     parent: tuple[str, float | None], child: tuple[str, float | None]
 ) -> bool:
-    """Report an unfinished child that its finished parent outlived.
+    """Report whether a finished parent's record is no older than a child's.
 
-    Such a child was cancelled or abandoned; its retained transcript is not
-    proof of running work.
+    It compares the two records of an unfinished child and a parent that
+    finished or ended early, and shows nothing about why the child stopped.
 
     Parameters
     ----------

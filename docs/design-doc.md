@@ -61,9 +61,11 @@ flowchart LR
 _Figure 1: Dashboard assembly and the probe boundary._
 
 `dashboard.main` gathers a `cargo_cache` snapshot and a `buildlimits` snapshot,
-then asks `rows` to build every section from that one bounded input. Rows never
-probe the host themselves: they receive what the dashboard already gathered,
-plus the injectable procfs and journal reads they need.
+then asks `rows` to build every section. Rows share what the dashboard gathered
+once: unit properties, CPU and paging samples, the mold result and the two
+snapshots. A section that needs more reads it itself, through the bounded probe
+modules (procfs, cgroups, journals and the agent inventory) or, for disks,
+through injectable `stat` and `usage` calls.
 
 ### 3.1. Probe boundary
 
@@ -264,3 +266,13 @@ from an unrelated directory.
   measuring perturbs the measurement and can itself block builds.
 - **Allowlist over sandboxing.** The fixed probe set is small enough to match
   exactly. Matching the full vector makes widening a reviewed change.
+- **Lody rows follow the host rows.** They are what the tool is most often run
+  to read, so they stay together near the top rather than at the end.
+- **One disk row per filesystem.** `Disk /tmp` is left out when it is on the
+  same device as `/`, because it would repeat the same figures. A device that
+  cannot be identified is still reported.
+- **Ten minutes and one day for agent turns.** A turn not written for 600 s is
+  quiet, not dead: ten minutes is long enough that an ordinary reply or tool
+  call does not look stopped. A child quiet or ended for 86,400 s is kept apart
+  as stale or history, so that a long session's retained transcripts do not
+  read as current work. Both are judgements, not measurements of any process.

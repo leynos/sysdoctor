@@ -74,7 +74,7 @@ such as what a command reports for a given host state. Feature files live in
 
 Design section [6.2](design-doc.md#62-agent-turns) says what the agent rows
 mean. The rules live in `sysdoctor/turns.py`, which is pure: no file, clock or
-import from `sysdoctor`. Its public names are `turn_state`,
+import from `sysdoctor`. Its public names are `turn_state`, `child_state`,
 `abandoned_by_parent`, `AGENT_STATES`, `FINISHED_EVIDENCE`,
 `AGENT_QUIET_SECONDS` and `AGENT_HISTORY_SECONDS`. An unfinished turn written
 within 600 s (`AGENT_QUIET_SECONDS`) is working; a child quiet or ended for
@@ -87,6 +87,27 @@ text.
 
 `now` is injected: `agents.agent_inventory` takes it as an argument and passes
 it down, so tests fix the clock and set transcript modification times around it.
+
+`transcripts.py` reads the evidence. `native_record(path, kind)` returns the
+newest lifecycle evidence with its record time in epoch seconds, or `None` when
+the stamp is missing, unreadable or has no offset. `quiet_for(path, now)`
+returns the seconds since the last write, or `None` if the file cannot be dated.
+`observed_turn(path, kind, role, now)` combines the two through `turn_state`.
+
+`claude.py` takes a `Scan(home, now)`: where Claude's data lives and the moment
+recency is measured from. `owned_counts(process, scan, counts, workers)` adds
+one worker's turns to `counts`, and counts the top-level turn as unknown when
+several processes share a working directory. It gets each child's state from
+`child_state` and only counts it.
+
+## Dashboard rows
+
+`rows.py` builds the table. `disk_rows(mounts, stat, usage)` takes the mounts
+and two probes, which tests replace; `usage` returns anything matching the
+`DiskUsage` protocol (`used` and `free` bytes). A mount on the same device as
+an earlier one is left out, and one whose device cannot be read is kept.
+`pressure_rows()` builds the pressure row. The former `log_rows` builder is
+gone: the log signals are one of the `lody_rows`.
 
 ## Static analysis exceptions
 
