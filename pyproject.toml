@@ -646,7 +646,7 @@ reason = "Two unrelated enumerations; each lists its own members, which is all t
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_buildlimits_dashboard.py", "tests/test_sysdoctor_cargo_dashboard.py", "tests/test_sysdoctor_lody_wasm.py"]
-reason = "Each dashboard CLI test asserts its own exit contract in one line after calling main."
+reason = "Each dashboard CLI test asserts its own exit contract in one line after calling main. Reviewed new exception, not part of the import baseline. Locations: tests/test_sysdoctor_buildlimits_dashboard.py:78-78, tests/test_sysdoctor_cargo_dashboard.py:66-66, tests/test_sysdoctor_lody_wasm.py:136-136. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
 
 # Skylos treats test-classified paths as entry points, so Vulture supplies
 # dead-helper detection there. Names collected by pytest are entry points;
