@@ -263,12 +263,12 @@ so quoted text in other log messages is not an event.
 The journal evidence is the user manager's own notice that the kernel's OOM
 killer took a process of the unit. The manager writes that notice again as each
 daemon-reload finishes, although nothing was killed, so one read takes both
-messages and `lody_kills.genuine_kills` drops a notice within a second after
-"Reloading finished". The limit of that rule is that a real kill in that second
-goes unlabelled. A read that returns as many records as it may is reported as
-`OOM journal incomplete`, and a notice too close to its oldest record to be
-cleared of a reload is dropped. The kernel journal is not read, because that
-needs a group the user may not have.
+messages and `lody_kills.notices_no_reload_explains` drops a notice within a
+second after "Reloading finished". The limit of that rule is that a real kill
+in that second goes unlabelled. A read that returns as many records as it may
+is reported as `OOM journal incomplete`, and a notice too close to its oldest
+record to be cleared of a reload is dropped. The kernel journal is not read,
+because that needs a group the user may not have.
 
 The read matches indexed fields, never message text, so that it stays within
 the probe's budget on a large journal: the notice by systemd's message ID for a

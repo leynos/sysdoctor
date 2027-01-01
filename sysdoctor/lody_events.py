@@ -10,7 +10,7 @@ import enum
 
 
 class Cause(enum.Enum):
-    """Why a worker was replaced, when no exit status says it."""
+    """Why a worker was replaced, when there is no status to say it."""
 
     OOM_KILL = enum.auto()
     HEAP_BUDGET = enum.auto()
@@ -18,20 +18,25 @@ class Cause(enum.Enum):
     REMOTE_RESTART = enum.auto()
     V8_EXHAUSTED = enum.auto()
     UNKNOWN = enum.auto()
+    # The worker was ended by a signal, which the runner does not name.
+    SIGNAL = enum.auto()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class ExitCode:
-    """How the runner says a crashed worker ended.
+class ExitStatus:
+    """A crashed worker's exit status."""
 
-    ``value`` is an exit status in digits, or the word that the runner gives in
-    place of one, such as ``signal``.
-    """
-
-    value: str
+    status: int
 
 
-type ExitCause = Cause | ExitCode
+@dataclasses.dataclass(frozen=True, slots=True)
+class UnrecognizedExit:
+    """An end that the runner words in a way this package does not know."""
+
+    word: str
+
+
+type ExitCause = Cause | ExitStatus | UnrecognizedExit
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -63,19 +68,30 @@ class HeapRestartAnnounced:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class WorkerExited:
-    """The runner said that its worker went, or asked to be replaced.
+class RetryPublished:
+    """The runner published that it is waiting to replace a worker that went.
 
-    ``repeat_key`` is an opaque key, the same each time the runner reports this
-    exit again, that ``lody_restarts`` only compares. It is empty for an exit
-    that is reported once.
+    It may publish one waiting retry several times. ``delay`` is the wait it
+    announced, in seconds, when it gave one.
     """
 
     at: float
     cause: ExitCause
-    repeat_key: str = ""
+    delay: int | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RestartRequested:
+    """A worker asked the runner to replace it."""
+
+    at: float
 
 
 type Event = (
-    RunnerStarted | WorkerSpawned | WorkerStarted | HeapRestartAnnounced | WorkerExited
+    RunnerStarted
+    | WorkerSpawned
+    | WorkerStarted
+    | HeapRestartAnnounced
+    | RetryPublished
+    | RestartRequested
 )

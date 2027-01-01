@@ -57,16 +57,17 @@ class _History:
     and ``is_launching`` is set between the runner's own start and that
     worker's. ``is_heap_announced`` is set while the worker that announced a
     heap restart has not gone, and ``is_counted`` once the runner has reported
-    an exit whose replacement has not started yet. ``last_key`` is the repeat
-    key of the last exit, until another worker has been launched: the runner
-    publishes a waiting retry again, in whatever phase it is then in.
+    an exit whose replacement has not started yet. ``waiting`` is the cause and
+    delay of the last retry published, until another worker has been launched:
+    the runner publishes a waiting retry again, in whatever phase it is then
+    in.
     """
 
     launched: float | None = None
     is_launching: bool = False
     is_heap_announced: bool = False
     is_counted: bool = False
-    last_key: str = ""
+    waiting: tuple[events_api.ExitCause, int | None] | None = None
     found: list[Restart] = dataclasses.field(default_factory=list)
 
     def read(self, event: events_api.Event) -> None:
@@ -75,25 +76,40 @@ class _History:
             case events_api.HeapRestartAnnounced():
                 self.is_heap_announced = True
             case events_api.WorkerSpawned():
-                self.last_key = ""
+                self.waiting = None
             case events_api.RunnerStarted():
                 self.is_launching, self.is_heap_announced = True, False
-                self.is_counted, self.last_key = False, ""
+                self.is_counted, self.waiting = False, None
             case events_api.WorkerStarted(at):
-                self.last_key = ""
+                self.waiting = None
                 self._start(at)
-            case events_api.WorkerExited(at, cause, repeat_key):
-                self._exit(at, cause, repeat_key)
+            case events_api.RetryPublished(at, cause, delay):
+                self._published(at, cause, delay)
+            case events_api.RestartRequested(at):
+                self.waiting = None
+                self._exit(at, events_api.Cause.REMOTE_RESTART)
 
-    def _exit(self, at: float, cause: events_api.ExitCause, repeat_key: str) -> None:
-        """Count an exit that the runner reports, unless it is a repeat."""
-        if repeat_key and repeat_key == self.last_key:
+    def _published(
+        self, at: float, cause: events_api.ExitCause, delay: int | None
+    ) -> None:
+        """Count a published retry unless it is the one already waiting.
+
+        Only a new worker can exit again, so the same cause and delay with no
+        spawn or start between is the same exit. The delay keeps two exits
+        apart when a spawn line is missing from the logs.
+        """
+        if self.waiting == (cause, delay):
             return
+        self.waiting = (cause, delay)
+        self._exit(at, cause)
+
+    def _exit(self, at: float, cause: events_api.ExitCause) -> None:
+        """Count an exit that the runner reports."""
         # The runner writes these once the old worker has gone.
         if self.is_heap_announced:
             cause = events_api.Cause.HEAP_BUDGET
         self.found.append(Restart(at, cause))
-        self.is_counted, self.last_key = True, repeat_key
+        self.is_counted = True
         self.is_heap_announced = self.is_launching = False
 
     def _start(self, at: float) -> None:
@@ -116,8 +132,8 @@ def find_restarts(
 
     An exit that the runner reports, a crash or a remote restart request, is
     one restart, dated by that report whether or not a new worker has started,
-    and the start that follows it adds nothing. The same repeat key again, with
-    no spawn or start between, is the same exit. A heap restart that the
+    and the start that follows it adds nothing. The same retry published again,
+    with no spawn or start between, is the same exit. A heap restart that the
     worker announced is one with the exit or the start that follows, and is not
     a restart until then. A worker start that nothing explains is one too, with
     an unknown cause, unless it is the first after the daemon's own start.
@@ -139,9 +155,9 @@ def find_restarts(
 
     Examples
     --------
-    >>> from sysdoctor.lody_events import ExitCode, WorkerExited
-    >>> find_restarts([WorkerExited(5.0, ExitCode("signal"))], 0.0)
-    [Restart(at=5.0, cause=ExitCode(value='signal'))]
+    >>> from sysdoctor.lody_events import ExitStatus, RetryPublished
+    >>> find_restarts([RetryPublished(5.0, ExitStatus(1), 4)], 0.0)
+    [Restart(at=5.0, cause=ExitStatus(status=1))]
     """
     history = _History(launched)
     for event in sorted(events, key=operator.attrgetter("at")):
@@ -294,8 +310,8 @@ def attribute(restarts: list[Restart], evidence: OomEvidence) -> list[Restart]:
 
     Examples
     --------
-    >>> from sysdoctor.lody_events import ExitCode
-    >>> crash = Restart(105.0, ExitCode("signal"))
+    >>> from sysdoctor.lody_events import Cause
+    >>> crash = Restart(105.0, Cause.SIGNAL)
     >>> attribute([crash], OomEvidence(kills=(100.0,)))[0].cause.name
     'OOM_KILL'
     """

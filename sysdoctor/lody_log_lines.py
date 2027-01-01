@@ -14,10 +14,9 @@ import sysdoctor.lody_events as events_api
 
 _PREFIX = r"^\S+ \[[A-Z]+\] "
 _RUNNER = _PREFIX + r"\[daemon-runner\] (?:\[[^\]]*\] )*"
-# The report, the runner's own words, serves as the key of a repeated one.
 CRASH = re.compile(
-    _RUNNER + r"(?P<report>(?:Worker crashed with exit code (?P<code>\w{1,16})"
-    r"|Worker exhausted its V8 heap); retrying.*)"
+    _RUNNER + r"(?:Worker crashed with exit code (?P<code>\w{1,16})"
+    r"|Worker exhausted its V8 heap); retrying(?: in (?P<delay>\d{1,9})s)?"
 )
 REMOTE = re.compile(_RUNNER + r"Worker requested remote restart; respawning")
 SPAWNED = re.compile(_RUNNER + "CLI process spawned")
@@ -60,17 +59,21 @@ def is_restart_line(line: str) -> bool:
 
 
 def _exit_cause(code: str | None) -> events_api.ExitCause:
-    """Name a crash by what the runner reported.
+    """Translate what the runner reported about a crash.
 
     Returns
     -------
     sysdoctor.lody_events.ExitCause
-        The exit status or the runner's word for it, or that the V8 heap ran
-        out, for which it names no code.
+        The exit status, an end by signal, the runner's word when it is neither,
+        or that the V8 heap ran out, for which it names no code.
     """
     if code is None:
         return events_api.Cause.V8_EXHAUSTED
-    return events_api.ExitCode(code)
+    if code == "signal":
+        return events_api.Cause.SIGNAL
+    if code.isascii() and code.isdigit():
+        return events_api.ExitStatus(int(code))
+    return events_api.UnrecognizedExit(code)
 
 
 def _event(at: float, line: str) -> events_api.Event | None:
@@ -82,10 +85,10 @@ def _event(at: float, line: str) -> events_api.Event | None:
         The event, or ``None`` for a line that records none.
     """
     if REMOTE.match(line):
-        return events_api.WorkerExited(at, events_api.Cause.REMOTE_RESTART)
+        return events_api.RestartRequested(at)
     if crash := CRASH.match(line):
-        cause = _exit_cause(crash["code"])
-        return events_api.WorkerExited(at, cause, crash["report"])
+        delay = int(crash["delay"]) if crash["delay"] else None
+        return events_api.RetryPublished(at, _exit_cause(crash["code"]), delay)
     return next((kind(at) for pattern, kind in _MARKS if pattern.match(line)), None)
 
 
@@ -110,7 +113,7 @@ def read_events(text: str) -> list[events_api.Event]:
     ...     "Worker crashed with exit code 134; retrying in 1s"
     ... )
     >>> [event.cause for event in read_events(line)]
-    [ExitCode(value='134')]
+    [ExitStatus(status=134)]
     """
     events = []
     for line in dict.fromkeys(text.splitlines()):

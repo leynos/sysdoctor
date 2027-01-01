@@ -14,7 +14,7 @@ import sysdoctor.lody_kills as kills_api
 # Restarts whose times the row lists; the count covers the whole day.
 LISTED_RESTARTS = 3
 STAMP_FORMAT = "%a %Y-%m-%d %H:%M:%S %Z"
-# The words for each cause that is not an exit status, as issue and JSON name them.
+# The words for each named cause, as the issue and JSON give them.
 CAUSE_WORDS = {
     events_api.Cause.OOM_KILL: "OOM kill",
     events_api.Cause.HEAP_BUDGET: "heap budget",
@@ -22,6 +22,7 @@ CAUSE_WORDS = {
     events_api.Cause.REMOTE_RESTART: "remote restart",
     events_api.Cause.V8_EXHAUSTED: "V8 heap exhausted",
     events_api.Cause.UNKNOWN: "unknown",
+    events_api.Cause.SIGNAL: "signal",
 }
 PROBLEM_WORDS = {
     instance_api.Problem.NOT_RUNNING: "worker not running",
@@ -55,7 +56,7 @@ def cause_words(cause: events_api.ExitCause) -> str:
     Parameters
     ----------
     cause : sysdoctor.lody_events.ExitCause
-        A named cause, or how the runner says the worker ended.
+        A named cause, an exit status, or an end the package does not know.
 
     Returns
     -------
@@ -64,13 +65,16 @@ def cause_words(cause: events_api.ExitCause) -> str:
 
     Examples
     --------
-    >>> cause_words(events_api.ExitCode("137"))
+    >>> cause_words(events_api.ExitStatus(137))
     'exit code 137'
     """
-    if isinstance(cause, events_api.ExitCode):
-        value = cause.value
-        return f"exit code {value}" if value.isdigit() else value
-    return CAUSE_WORDS[cause]
+    match cause:
+        case events_api.ExitStatus(status):
+            return f"exit code {status}"
+        case events_api.UnrecognizedExit(word):
+            return word
+        case _:
+            return CAUSE_WORDS[cause]
 
 
 def _problem_words(problem: instance_api.WorkerProblem) -> str:

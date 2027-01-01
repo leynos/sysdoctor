@@ -243,7 +243,7 @@ def test_a_full_journal_result_is_incomplete(
 _MOMENTS = st.lists(st.integers(0, 400).map(lambda tick: tick / 4), max_size=12)
 
 
-def _check_only_genuine_kills_remain(
+def _check_only_unexplained_notices_remain(
     keep: cabc.Callable[[list[float], list[float]], list[float]],
 ) -> None:
     """Require ``keep`` to drop every echo and no kill clear of a reload."""
@@ -265,12 +265,12 @@ def _check_only_genuine_kills_remain(
     check()
 
 
-def test_any_mix_of_kills_and_reloads_keeps_only_the_genuine_kills() -> None:
+def test_any_mix_of_kills_and_reloads_keeps_only_unexplained_notices() -> None:
     """A kill within a second after a reload cannot be told from its echo."""
-    _check_only_genuine_kills_remain(kills_api.genuine_kills)
+    _check_only_unexplained_notices_remain(kills_api.notices_no_reload_explains)
 
 
 def test_the_property_catches_a_filter_that_keeps_echoes() -> None:
     """Plant the fault the filter exists to prevent."""
     with pytest.raises(AssertionError, match="genuine only"):
-        _check_only_genuine_kills_remain(lambda notices, _reloads: notices)
+        _check_only_unexplained_notices_remain(lambda notices, _reloads: notices)

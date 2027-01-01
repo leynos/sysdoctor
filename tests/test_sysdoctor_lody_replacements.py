@@ -237,6 +237,25 @@ def test_the_since_property_catches_filtering_before_reading() -> None:
         _check_since(_filter_before_reading)
 
 
+@pytest.mark.parametrize(
+    ("report", "cause", "words"),
+    [
+        ("with exit code 137", events_api.ExitStatus(137), "exit code 137"),
+        ("with exit code signal", events_api.Cause.SIGNAL, "signal"),
+        ("with exit code oops", events_api.UnrecognizedExit("oops"), "oops"),
+    ],
+    ids=["status", "signal", "unrecognized"],
+)
+def test_the_runners_report_becomes_a_typed_exit(
+    report: str, cause: events_api.ExitCause, words: str
+) -> None:
+    """Only the log reader knows how the runner words an exit."""
+    line = f"[daemon-runner] [reconnecting] Worker crashed {report}; retrying in 4s"
+    events = lines_api.read_events(_line(_utc(8, 12, 0), line))
+    assert events == [events_api.RetryPublished(_utc(8, 12, 0), cause, 4)], report
+    assert report_api.cause_words(cause) == words, cause
+
+
 def test_a_replaced_worker_did_not_start_with_the_daemon(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

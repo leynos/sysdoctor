@@ -40,28 +40,28 @@ def _journal_record(line: str) -> tuple[float, str, str] | None:
     return (stamp, message, unit) if isinstance(message, str) else None
 
 
-def _reload_check(timeout: float, read: JournalReader) -> kills_api.ReloadCheck:
+def _reload_check(timeout: float, read: JournalReader) -> kills_api.ReloadVisibility:
     """Ask whether any line from the reload function exists since boot.
 
     Returns
     -------
-    sysdoctor.lody_kills.ReloadCheck
+    sysdoctor.lody_kills.ReloadVisibility
         Whether such a line was found, was not, or the read failed.
     """
     output = read(command_api.LODY_RELOAD_CHECK, timeout)
     if output is None:
-        return kills_api.ReloadCheck.FAILED
+        return kills_api.ReloadVisibility.UNKNOWN
     if any(_journal_record(line) for line in output.splitlines()):
-        return kills_api.ReloadCheck.FOUND
-    return kills_api.ReloadCheck.NOT_FOUND
+        return kills_api.ReloadVisibility.SHOWN
+    return kills_api.ReloadVisibility.ABSENT
 
 
-def _translate(output: str) -> kills_api.JournalRead:
+def _translate(output: str) -> kills_api.NoticeHistory:
     """Turn the first read's records into what they hold.
 
     Returns
     -------
-    sysdoctor.lody_kills.JournalRead
+    sysdoctor.lody_kills.NoticeHistory
         The unit's notices, the reloads, and where a full read was cut.
     """
     lines = output.splitlines()
@@ -70,7 +70,7 @@ def _translate(output: str) -> kills_api.JournalRead:
     # matched by an internal name.
     is_full = len(lines) >= journals_api.LODY_OOM_RECORDS
     oldest = min((stamp for stamp, _, _ in records), default=-math.inf)
-    return kills_api.JournalRead(
+    return kills_api.NoticeHistory(
         notices=[
             stamp
             for stamp, message, unit in records
@@ -81,10 +81,8 @@ def _translate(output: str) -> kills_api.JournalRead:
             for stamp, message, _ in records
             if message.startswith("Reloading finished")
         ],
-        has_reload_record=any(
-            message.startswith("Reloading") for _, message, _ in records
-        ),
-        cut_before=oldest if is_full else None,
+        shows_reloads=any(message.startswith("Reloading") for _, message, _ in records),
+        complete_from=oldest if is_full else None,
     )
 
 

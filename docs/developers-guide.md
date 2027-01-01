@@ -129,22 +129,25 @@ Design section [6.1](design-doc.md#61-lody-memory) says what the row means. The
 modules split by what they may touch:
 
 - `lody_events.py` defines the events (`RunnerStarted`, `WorkerSpawned`,
-  `WorkerStarted`, `HeapRestartAnnounced` and `WorkerExited`) and why a worker
-  went: a `Cause`, or an `ExitCode` holding what the runner reported.
+  `WorkerStarted`, `HeapRestartAnnounced`, `RetryPublished` and
+  `RestartRequested`) and why a worker went: a `Cause`, an `ExitStatus` or an
+  `UnrecognizedExit`.
 - `lody_restarts.py` holds the rules over them: `find_restarts`, `read_from`,
   `coverage`, `infers_first_worker` and `attribute`. `lody_kills.py` says which
   journal notices are kills (`needs_reload_check`, `weigh_journal`,
-  `genuine_kills`) and names any `JournalGap`. Neither reads a file, a clock or
-  a log format. Test them with typed values and explicit times.
+  `notices_no_reload_explains`) and names any `JournalGap`. Neither reads a
+  file, a clock or a log format. Test them with typed values and explicit times.
 - `lody_log_lines.py` is the only module that knows Lody's line forms.
-  `read_events` turns log lines into those events.
+  `read_events` turns log lines into those events. It makes no judgement about
+  repeats: `lody_restarts` counts a retry once while the same cause and delay
+  are published with no spawn or start between.
 - `lody_restart_scan.py` streams the day's logs from the directory it is given,
   within byte, line and time caps, on the clock it is given.
 - `lody_journal.py` makes the journal reads through an injected `JournalReader`.
 - `lody_instance.py` observes. Its `Sources` holds everything it reads from and
   its `Moment` the time; tests pass these rather than patching the clock or the
-  home directory. `Instance` holds values, never the row's words, and
-  `units.timestamp` reads the unit's printed start.
+  home directory. `Instance` holds the observation, with the unit's printed
+  start and a failed lookup's note as text; `units.timestamp` reads that start.
 - `lody_report.py` words an `Instance` as the row and as JSON, including every
   cause, worker problem and journal gap, and probes nothing.
 

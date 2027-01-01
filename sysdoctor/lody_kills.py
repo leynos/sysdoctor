@@ -1,6 +1,6 @@
 """Decide which OOM notices stand for kills, and what the journal cannot show.
 
-``lody_journal`` reads the service manager's records into a ``JournalRead``.
+``lody_journal`` reads the service manager's records into a ``NoticeHistory``.
 This module is pure: it reads nothing, and words nothing for the dashboard.
 """
 
@@ -26,63 +26,66 @@ class JournalGap(enum.Enum):
     NO_RELOAD_RECORD = enum.auto()
 
 
-class ReloadCheck(enum.Enum):
-    """What the second read, for any reload record in this boot, found."""
+class ReloadVisibility(enum.Enum):
+    """Whether any reload since boot can be seen in the journal."""
 
-    FOUND = enum.auto()
-    NOT_FOUND = enum.auto()
-    FAILED = enum.auto()
+    SHOWN = enum.auto()
+    ABSENT = enum.auto()
+    UNKNOWN = enum.auto()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class JournalRead:
-    """What one read of the journal held, in epoch seconds.
+class NoticeHistory:
+    """The unit's OOM notices and the reloads around them, in epoch seconds.
 
-    ``notices`` are the unit's OOM notices and ``reloads`` the times reloads
-    finished. ``has_reload_record`` is set by any record of a reload, which
-    shows that reload lines can be read at all. ``cut_before`` is the oldest
-    record read when the read returned as many as it may, and otherwise
-    ``None``.
+    ``reloads`` are the times reloads finished. ``shows_reloads`` is set by any
+    sign of a reload, which shows that reloads can be seen at all.
+    ``complete_from`` is where the history begins when older records may have
+    been left out, and otherwise ``None``.
     """
 
     notices: cabc.Sequence[float] = ()
     reloads: cabc.Sequence[float] = ()
-    has_reload_record: bool = False
-    cut_before: float | None = None
+    shows_reloads: bool = False
+    complete_from: float | None = None
 
 
-def needs_reload_check(read: JournalRead) -> bool:
+def needs_reload_check(history: NoticeHistory) -> bool:
     """Report whether the notices could be repeats that nothing here can show.
 
     Parameters
     ----------
-    read : JournalRead
-        What the first read held.
+    history : NoticeHistory
+        The notices and the reloads around them.
 
     Returns
     -------
     bool
-        Whether notices repeat and no reload record was read.
+        Whether notices repeat and no reload is shown.
 
     Examples
     --------
-    >>> needs_reload_check(JournalRead(notices=(1.0, 2.0)))
+    >>> needs_reload_check(NoticeHistory(notices=(1.0, 2.0)))
     True
     """
-    return not read.has_reload_record and len(read.notices) > 1
+    return not history.shows_reloads and len(history.notices) > 1
 
 
 def weigh_journal(
-    read: JournalRead | None, check: ReloadCheck | None = None
+    history: NoticeHistory | None, reloads_seen: ReloadVisibility | None = None
 ) -> tuple[list[float], JournalGap]:
     """Decide which notices stand for kills, and what the journal cannot show.
 
+    A notice within ``RELOAD_ECHO_SECONDS`` after a reload is taken for its
+    repeat, so a real kill in that second goes unreported, and no gap says so:
+    every reload repeats the notices, and each would leave the count in doubt.
+
     Parameters
     ----------
-    read : JournalRead | None
-        What the first read held, or ``None`` when it failed.
-    check : ReloadCheck | None
-        The second read's outcome, needed only if ``needs_reload_check``.
+    history : NoticeHistory | None
+        The notices and reloads, or ``None`` when they could not be read.
+    reloads_seen : ReloadVisibility | None
+        Whether any reload can be seen, needed only if ``needs_reload_check``.
 
     Returns
     -------
@@ -95,24 +98,25 @@ def weigh_journal(
     >>> weigh_journal(None)[1].name
     'UNAVAILABLE'
     """
-    if read is None:
+    if history is None:
         return [], JournalGap.UNAVAILABLE
-    if needs_reload_check(read) and check is not ReloadCheck.FOUND:
-        if check is ReloadCheck.NOT_FOUND:
+    if needs_reload_check(history) and reloads_seen is not ReloadVisibility.SHOWN:
+        if reloads_seen is ReloadVisibility.ABSENT:
             return [], JournalGap.NO_RELOAD_RECORD
         return [], JournalGap.CHECK_FAILED
-    if read.cut_before is None:
-        return genuine_kills(read.notices, read.reloads), JournalGap.NONE
-    kills = genuine_kills(read.notices, read.reloads, read.cut_before)
+    notices, reloads = history.notices, history.reloads
+    if history.complete_from is None:
+        return notices_no_reload_explains(notices, reloads), JournalGap.NONE
+    kills = notices_no_reload_explains(notices, reloads, history.complete_from)
     return kills, JournalGap.INCOMPLETE
 
 
-def genuine_kills(
+def notices_no_reload_explains(
     notices: cabc.Sequence[float],
     reloads: cabc.Sequence[float],
     known_from: float = -math.inf,
 ) -> list[float]:
-    """Drop the OOM notices that a daemon-reload repeated.
+    """Keep the OOM notices that no daemon-reload explains.
 
     The service manager writes a unit's notice again as each reload finishes,
     so one that follows within ``RELOAD_ECHO_SECONDS`` is not a kill. A real
@@ -131,11 +135,11 @@ def genuine_kills(
     Returns
     -------
     list[float]
-        The times of the notices that stand for kills.
+        The times of the notices that no reload explains.
 
     Examples
     --------
-    >>> genuine_kills([100.05, 300.0], reloads=[100.0])
+    >>> notices_no_reload_explains([100.05, 300.0], reloads=[100.0])
     [300.0]
     """
     return [

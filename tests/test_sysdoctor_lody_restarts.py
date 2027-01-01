@@ -1,6 +1,8 @@
 """Hold the restart rules to typed events and explicit times, with no logs."""
 
+import dataclasses
 import math
+import typing as typ
 
 import pytest
 
@@ -8,39 +10,94 @@ import sysdoctor.lody_events as events_api
 import sysdoctor.lody_kills as kills_api
 import sysdoctor.lody_restarts as restarts_api
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
 DAY = 1_000.0
 DAEMON = 2_000.0
 WORKER = DAEMON + 1
-REPORT = "Worker crashed with exit code 1; retrying in 1s"
 
 
-def _crash(at: float) -> events_api.WorkerExited:
-    """Report the same crash, in the runner's words, at this moment."""
-    return events_api.WorkerExited(at, events_api.ExitCode("1"), REPORT)
+def _crash(at: float, delay: int = 1, status: int = 1) -> events_api.RetryPublished:
+    """Publish a waiting retry of a crashed worker at this moment."""
+    return events_api.RetryPublished(at, events_api.ExitStatus(status), delay)
+
+
+# Each history of publications and what is between them, with its restart count.
+PUBLICATIONS = {
+    "published-again": ((_crash(10), _crash(11), _crash(12)), 1),
+    "a-replacement-was-spawned": (
+        (_crash(10), events_api.WorkerSpawned(11), _crash(12)),
+        2,
+    ),
+    "a-worker-started": ((_crash(10), events_api.WorkerStarted(11), _crash(12)), 2),
+    "a-restart-was-requested": (
+        (_crash(10), events_api.RestartRequested(11), _crash(12)),
+        3,
+    ),
+    # A spawn line can be missing from the logs; the retry still tells them apart.
+    "another-delay": ((_crash(10), _crash(11, delay=2)), 2),
+    "another-status": ((_crash(10), _crash(11, status=2)), 2),
+    "heap": ((events_api.HeapRestartAnnounced(10), _crash(11)), 1),
+}
+
+type _Find = cabc.Callable[
+    [cabc.Sequence[events_api.Event], float], list[restarts_api.Restart]
+]
+
+
+def _check_publications(find: _Find) -> None:
+    """Require one restart for each exit, however often it is published."""
+    for name, (events, count) in PUBLICATIONS.items():
+        assert len(find(events, 0.0)) == count, f"wrong count: {name}"
+
+
+def test_a_publication_counts_again_only_for_another_exit() -> None:
+    """The runner repeats a waiting retry; only a new worker can exit again."""
+    _check_publications(restarts_api.find_restarts)
+
+
+def _forget_the_delay(event: events_api.Event) -> events_api.Event | None:
+    """Compare retries by their cause alone."""
+    if isinstance(event, events_api.RetryPublished):
+        return dataclasses.replace(event, delay=None)
+    return event
+
+
+def _miss_the_spawns(event: events_api.Event) -> events_api.Event | None:
+    """Never learn that another worker was launched."""
+    return None if isinstance(event, events_api.WorkerSpawned) else event
+
+
+def _count_every_publication(event: events_api.Event) -> events_api.Event | None:
+    """Make each publication look like a new retry."""
+    if isinstance(event, events_api.RetryPublished):
+        return dataclasses.replace(event, delay=int(event.at))
+    return event
 
 
 @pytest.mark.parametrize(
-    ("events", "count"),
+    ("fault", "case"),
     [
-        pytest.param((_crash(10), _crash(11), _crash(12)), 1, id="published-again"),
-        pytest.param(
-            (_crash(10), events_api.WorkerSpawned(11), _crash(12)),
-            2,
-            id="a-replacement-was-spawned",
-        ),
-        pytest.param(
-            (_crash(10), events_api.WorkerStarted(11), _crash(12)),
-            2,
-            id="a-worker-started",
-        ),
-        pytest.param((events_api.HeapRestartAnnounced(10), _crash(11)), 1, id="heap"),
+        (_forget_the_delay, "another-delay"),
+        (_miss_the_spawns, "a-replacement-was-spawned"),
+        (_count_every_publication, "published-again"),
     ],
 )
-def test_a_report_counts_again_only_after_another_worker(
-    events: tuple[events_api.Event, ...], count: int
+def test_the_publication_cases_catch_a_faulty_repeat_rule(
+    fault: cabc.Callable[[events_api.Event], events_api.Event | None], case: str
 ) -> None:
-    """The runner repeats a waiting retry; only a new worker can exit again."""
-    assert len(restarts_api.find_restarts(events, 0.0)) == count, events
+    """Plant each way of getting the repeat rule wrong."""
+
+    def faulty(
+        events: cabc.Sequence[events_api.Event], since: float
+    ) -> list[restarts_api.Restart]:
+        """Read the events as the faulty rule would see them."""
+        seen = [kept for event in events if (kept := fault(event))]
+        return restarts_api.find_restarts(seen, since)
+
+    with pytest.raises(AssertionError, match=f"wrong count: {case}"):
+        _check_publications(faulty)
 
 
 def test_events_are_read_in_the_order_they_happened() -> None:
@@ -103,7 +160,7 @@ def test_what_a_pass_over_the_logs_can_show(
     assert restarts_api.coverage(newest, DAY, missed=missed).name == expected, pass_over
 
 
-_TWICE = kills_api.JournalRead(notices=(100.0, 200.0))
+_TWICE = kills_api.NoticeHistory(notices=(100.0, 200.0))
 
 
 @pytest.mark.parametrize(
@@ -111,35 +168,38 @@ _TWICE = kills_api.JournalRead(notices=(100.0, 200.0))
     [
         pytest.param(None, None, ([], "UNAVAILABLE"), id="failed-read"),
         pytest.param(
-            kills_api.JournalRead(notices=(100.0,)),
+            kills_api.NoticeHistory(notices=(100.0,)),
             None,
             ([100.0], "NONE"),
             id="one-notice",
         ),
         pytest.param(
-            kills_api.JournalRead((100.0, 200.0), (99.5,), has_reload_record=True),
+            kills_api.NoticeHistory((100.0, 200.0), (99.5,), shows_reloads=True),
             None,
             ([200.0], "NONE"),
             id="an-echo-dropped",
         ),
         pytest.param(
-            _TWICE, kills_api.ReloadCheck.FOUND, ([100.0, 200.0], "NONE"), id="found"
+            _TWICE,
+            kills_api.ReloadVisibility.SHOWN,
+            ([100.0, 200.0], "NONE"),
+            id="found",
         ),
         pytest.param(
             _TWICE,
-            kills_api.ReloadCheck.NOT_FOUND,
+            kills_api.ReloadVisibility.ABSENT,
             ([], "NO_RELOAD_RECORD"),
             id="not-found",
         ),
         pytest.param(
             _TWICE,
-            kills_api.ReloadCheck.FAILED,
+            kills_api.ReloadVisibility.UNKNOWN,
             ([], "CHECK_FAILED"),
             id="check-failed",
         ),
         pytest.param(_TWICE, None, ([], "CHECK_FAILED"), id="check-not-made"),
         pytest.param(
-            kills_api.JournalRead(notices=(100.0,), cut_before=99.5),
+            kills_api.NoticeHistory(notices=(100.0,), complete_from=99.5),
             None,
             ([], "INCOMPLETE"),
             id="full-read",
@@ -147,8 +207,8 @@ _TWICE = kills_api.JournalRead(notices=(100.0, 200.0))
     ],
 )
 def test_what_the_journal_can_show(
-    read: kills_api.JournalRead | None,
-    check: kills_api.ReloadCheck | None,
+    read: kills_api.NoticeHistory | None,
+    check: kills_api.ReloadVisibility | None,
     expected: tuple[list[float], str],
 ) -> None:
     """A notice names a kill only when it cannot be a reload's repeat."""
