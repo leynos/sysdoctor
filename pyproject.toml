@@ -569,10 +569,6 @@ members = ["sysdoctor/buildlimits_collect.py", "sysdoctor/companions.py", "sysdo
 reason = "Each leaves early with its own text when one optional reading is absent; the readings and the texts share no meaning."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_sysdoctor_timers.py", "tests/test_sysdoctor_buildlimits_admission.py"]
-reason = "Both open with the same test-library imports; their cases share no subject."
-
-[[tool.duplication_gate.allow]]
 unit = "tests/test_sysdoctor_buildlimits_cache.py"
 reason = "Companion-sampler scenarios keep explicit snapshots, injected clocks and probe replies for distinct cache, write-failure and rendering contracts. Imported locations: tests/test_sysdoctor_buildlimits_cache.py:190-192, tests/test_sysdoctor_buildlimits_cache.py:281-283. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
 
@@ -637,8 +633,8 @@ members = ["sysdoctor/lody_report.py::as_json", "sysdoctor/lody_report.py::_rest
 reason = "The row and the JSON object present the same restarts and journal gap for two readers; a shared helper would tie the row's wording to the JSON contract."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_sysdoctor_buildlimits_admission.py", "tests/test_sysdoctor_lody_scan_lines.py"]
-reason = "Both property modules open with the same test-library imports; their cases share no subject. See docs/developers-guide.md#lody-restart-test-duplication."
+members = ["tests/test_sysdoctor_buildlimits_admission.py", "tests/test_sysdoctor_lody_scan_lines.py", "tests/test_sysdoctor_timers.py"]
+reason = "These test modules open with the same test-library imports; their cases share no subject. See docs/developers-guide.md#lody-restart-test-duplication."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_lody_lower_bound.py::test_the_property_catches_a_start_listed_without_evidence", "tests/test_sysdoctor_lody_lower_bound.py::test_a_partial_scan_lists_only_what_the_whole_scan_counts"]
