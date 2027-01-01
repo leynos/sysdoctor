@@ -206,7 +206,9 @@ def test_an_observation_reads_only_what_it_is_given(
     monkeypatch.setattr(command_api, "run_probe", refuse)
     monkeypatch.setattr(instance_api, "time", _LocalTimeOnly(refuse))
     sources = instance_api.Sources(
-        _tree(tmp_path), tmp_path / ".lody" / "logs", read_journal
+        instance_api.Processes(_tree(tmp_path)),
+        instance_api.Logs(tmp_path / ".lody" / "logs"),
+        read_journal,
     )
     observed = instance_api.observe(UNIT, 3, sources, instance_api.Moment(NOW))
     causes = [item.cause for item in observed.restarts or ()]

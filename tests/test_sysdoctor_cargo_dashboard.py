@@ -60,8 +60,8 @@ def test_json_retains_structured_cargo_snapshot(
     monkeypatch.setattr(
         dashboard_api,
         "dashboard",
-        lambda _args, current, _limits, _edges: (
-            [("Cargo cache", companions_api.cargo_locks(current))],
+        lambda _args, snapshots, _counter, _observe: (
+            [("Cargo cache", companions_api.cargo_locks(snapshots.cargo_cache))],
             instance_api.Instance(),
         ),
     )

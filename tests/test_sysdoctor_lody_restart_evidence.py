@@ -261,9 +261,9 @@ def test_the_time_cap_is_read_on_the_observations_clock(
     _journal(monkeypatch)
     late = scan_api.TIME_CAP_SECONDS + 1
     readings = itertools.chain([0.0, 0.0, 0.0], itertools.repeat(late))
-    sources = dataclasses.replace(
-        _sources(_tree(tmp_path)), monotonic=lambda: next(readings)
-    )
+    sources = _sources(_tree(tmp_path))
+    logs = dataclasses.replace(sources.logs, monotonic=lambda: next(readings))
+    sources = dataclasses.replace(sources, logs=logs)
     observed = instance_api.observe(UNIT, 3, sources, instance_api.Moment(NOW))
     assert NOTHING_KEPT in report_api.render(observed), observed
 
@@ -274,9 +274,9 @@ def test_the_day_starts_where_the_observation_says(
     """Restarts are counted from the local day's start that the sources give."""
     _logs(tmp_path, _line(_utc(8, 9, 0), CRASH.format("1")))
     _journal(monkeypatch)
-    sources = dataclasses.replace(
-        _sources(_tree(tmp_path)), day_start=lambda _now: _utc(8, 10, 0)
-    )
+    sources = _sources(_tree(tmp_path))
+    logs = dataclasses.replace(sources.logs, day_start=lambda _now: _utc(8, 10, 0))
+    sources = dataclasses.replace(sources, logs=logs)
     observed = instance_api.observe(UNIT, 3, sources, instance_api.Moment(NOW))
     assert "(0 restarts today)" in report_api.render(observed), observed
 

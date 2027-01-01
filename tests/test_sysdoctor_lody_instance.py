@@ -148,8 +148,8 @@ def _tree(tmp_path: Path, worker_start: float | None = DAEMON_START) -> Path:
 
 def _sources(proc: Path) -> instance_api.Sources:
     """Read from a fake procfs and the logs beside it."""
-    logs = proc.parent / ".lody" / "logs"
-    return instance_api.Sources(proc, logs, ticks=TICKS)
+    logs = instance_api.Logs(proc.parent / ".lody" / "logs")
+    return instance_api.Sources(instance_api.Processes(proc, TICKS), logs)
 
 
 def _observe(

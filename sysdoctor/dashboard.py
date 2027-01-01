@@ -24,6 +24,7 @@ import datetime as dt
 import json
 import shutil
 import textwrap
+import typing as typ
 from pathlib import Path
 
 import sysdoctor.buildlimits_snapshot as buildlimits_api
@@ -36,6 +37,9 @@ import sysdoctor.mold as mold_api
 import sysdoctor.procfs as procfs_api
 import sysdoctor.rows as rows_api
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
 MIN_SAMPLE_SECONDS = 0.05
 MAX_SAMPLE_SECONDS = 10.0
 MAX_PROBE_TIMEOUT_SECONDS = 30.0
@@ -43,11 +47,23 @@ MAX_LOG_WINDOW_MINUTES = 60.0
 MIN_TABLE_WIDTH = 40
 
 
+type Observer = cabc.Callable[
+    [dict[str, str], instance_api.Moment], instance_api.Instance
+]
+
+
+class Snapshots(typ.NamedTuple):
+    """The companion snapshots taken before the dashboard's own sample."""
+
+    cargo_cache: dict
+    buildlimits: dict
+
+
 def _lody_instance(
     unit: dict[str, str],
-    timeout: float,
     first: instance_api.CounterReading,
-    sources: instance_api.Sources,
+    counter: instance_api.Counter,
+    observe: Observer,
 ) -> instance_api.Instance:
     """Observe the Lody instance, noting an OOM kill during the sample window.
 
@@ -56,17 +72,17 @@ def _lody_instance(
     instance_api.Instance
         The observation; the cgroup counter counts only when it rose.
     """
-    count = sources.oom_kills(unit)
-    last = instance_api.CounterReading(sources.clock(), count)
+    count = counter.oom_kills(unit)
+    last = instance_api.CounterReading(counter.clock(), count)
     moment = instance_api.Moment(last.at, instance_api.rose_during(first, last))
-    return instance_api.observe(unit, timeout, sources, moment)
+    return observe(unit, moment)
 
 
 def dashboard(
     args: argparse.Namespace,
-    cargo_cache: dict,
-    buildlimits: dict,
-    sources: instance_api.Sources,
+    snapshots: Snapshots,
+    counter: instance_api.Counter,
+    observe: Observer,
 ) -> tuple[list[tuple[str, str]], instance_api.Instance]:
     """Gather one bounded snapshot, sampling CPU, swap and mold over one window.
 
@@ -74,12 +90,12 @@ def dashboard(
     ----------
     args : argparse.Namespace
         Validated command-line options.
-    cargo_cache : dict
-        Validated Cargo cache lock snapshot.
-    buildlimits : dict
-        Validated buildlimits snapshot.
-    sources : sysdoctor.lody_instance.Sources
-        What the Lody observation reads from the host.
+    snapshots : Snapshots
+        Validated Cargo cache lock and buildlimits snapshots.
+    counter : sysdoctor.lody_instance.Counter
+        The OOM counter and clock, read at each end of the sample window.
+    observe : Observer
+        Observes the Lody daemon for the unit at a moment.
 
     Returns
     -------
@@ -89,7 +105,7 @@ def dashboard(
     """
     units = host_api.services(args.timeout)
     lody_unit = units.get(command_api.UNITS[0], {})
-    first = instance_api.CounterReading(sources.clock(), sources.oom_kills(lody_unit))
+    first = instance_api.CounterReading(counter.clock(), counter.oom_kills(lody_unit))
     before = host_api.sample()
     mold = mold_api.mold_sample(args.sample)
     after = host_api.sample()
@@ -97,10 +113,10 @@ def dashboard(
     inputs = rows_api.DashboardInputs(
         args,
         units,
-        cargo_cache,
-        buildlimits,
+        snapshots.cargo_cache,
+        snapshots.buildlimits,
         mold,
-        _lody_instance(lody_unit, args.timeout, first, sources),
+        _lody_instance(lody_unit, first, counter, observe),
     )
     rows = [
         rows_api.memory_row(memory),
@@ -236,8 +252,12 @@ def main(sources: instance_api.Sources | None = None) -> int:
     args = _arguments()
     cargo_cache = cargo_api.cargo_cache_snapshot(args.timeout)
     buildlimits = buildlimits_api.buildlimits_snapshot(args.timeout)
+    sources = sources or instance_api.Sources()
     rows, lody = dashboard(
-        args, cargo_cache, buildlimits, sources or instance_api.Sources()
+        args,
+        Snapshots(cargo_cache, buildlimits),
+        sources.counter,
+        lambda unit, moment: instance_api.observe(unit, args.timeout, sources, moment),
     )
     timestamp = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     if args.json:

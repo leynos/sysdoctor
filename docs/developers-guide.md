@@ -116,14 +116,16 @@ gone: the log signals are one of the `lody_rows`.
 
 `dashboard()` returns the rows and the one Lody observation they present;
 `main` turns that into the `lody` object of `--json`. `main` is the composition
-root: it supplies a `lody_instance.Sources` with the process tree, clock tick
-rate, log directory, journal reader, clock, cgroup counter reader, monotonic
-clock and local day's start, and `dashboard` passes it on, so a command-level
-test can supply its own. The dashboard reads the clock at each end of its
-sample window; the later reading is the observation's `Moment.now`.
-`lody_instance.rose_during` decides from the two counter readings whether the
-window is evidence of a kill. The result goes into `DashboardInputs.lody`, which
-`lody_rows` renders with `lody_report.render`.
+root: it supplies a `lody_instance.Sources` of four ports, so a command-level
+test can supply its own. `Processes` is the process tree and its clock tick
+rate, `Logs` the log directory with the monotonic clock and local day's start,
+`journal` a `JournalReader`, and `Counter` the clock and the cgroup's
+`oom_kill` reader. `dashboard` takes only the `Counter`, for its samples, and
+an observer that `main` composes from the sources. The dashboard reads the
+clock at each end of its sample window; the later reading is the observation's
+`Moment.now`. `lody_instance.rose_during` decides from the two counter readings
+whether the window is evidence of a kill. The result goes into
+`DashboardInputs.lody`, which `lody_rows` renders with `lody_report.render`.
 
 ## Lody restart reporting
 
@@ -148,12 +150,13 @@ modules split by what they may touch:
   within byte, line and time caps, on the clock it is given; the time cap
   covers the listing too.
 - `lody_journal.py` makes the journal reads through an injected `JournalReader`.
-- `lody_instance.py` observes. Its `Sources` holds everything it reads from and
-  its `Moment` the time; tests pass these rather than patching the clock or the
-  home directory. `Instance` holds values and typed reasons, never the row's
-  words; its only text is what the unit or the host reports, such as the unit's
-  printed start, which `units.timestamp` reads. `lody_worker.py` gives its
-  reason as a type, which the memory row words through `lody_report` too.
+- `lody_instance.py` observes, each step taking only the port it reads. Its
+  `Sources` holds the ports and its `Moment` the time; tests pass these rather
+  than patching the clock or the home directory. `Instance` holds values and
+  typed reasons, never the row's words; its only text is what the unit or the
+  host reports, such as the unit's printed start, which `units.timestamp` reads.
+  `lody_worker.py` gives its reason as a type, which the memory row words
+  through `lody_report` too.
 - `lody_report.py` words an `Instance` as the row and as JSON, including every
   cause, worker problem, lookup reason and journal gap, and probes nothing.
 

@@ -76,8 +76,8 @@ def test_json_includes_the_same_buildlimits_snapshot_as_the_assessments(
     monkeypatch.setattr(
         dashboard_api,
         "dashboard",
-        lambda _args, _cargo, limits, _edges: (
-            list(limits["assessments"].items()),
+        lambda _args, snapshots, _counter, _observe: (
+            list(snapshots.buildlimits["assessments"].items()),
             observed,
         ),
     )

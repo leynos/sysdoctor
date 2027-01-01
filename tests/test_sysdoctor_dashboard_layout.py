@@ -111,7 +111,15 @@ def _stub_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rows_api.host_api, "cleanup_health", lambda _units: "rust")
     monkeypatch.setattr(rows_api, "disk_rows", lambda: [("Disk /", "free")])
     monkeypatch.setattr(rows_api, "pressure_text", lambda: "pressure")
-    monkeypatch.setattr(dashboard_api, "_lody_instance", lambda *_args: _INSTANCE)
+
+
+# The Lody ports, which need no patching.
+_NO_COUNTER = instance_api.Counter(clock=lambda: 0.0, oom_kills=lambda _unit: None)
+
+
+def _observed(_unit: dict[str, str], _moment: object) -> instance_api.Instance:
+    """Give the fixed observation."""
+    return _INSTANCE
 
 
 def test_the_dashboard_places_every_lody_row_straight_after_the_host_rows(
@@ -120,9 +128,10 @@ def test_the_dashboard_places_every_lody_row_straight_after_the_host_rows(
     """The assembled dashboard keeps the four Lody rows contiguous and early."""
     _stub_probes(monkeypatch)
     args = argparse.Namespace(sample=0.05, timeout=1.0, log_window=5.0)
-    rows, lody = dashboard_api.dashboard(
-        args, {}, {"assessments": {"Compile admission": "ok"}}, instance_api.Sources()
+    snapshots = dashboard_api.Snapshots(
+        {}, {"assessments": {"Compile admission": "ok"}}
     )
+    rows, lody = dashboard_api.dashboard(args, snapshots, _NO_COUNTER, _observed)
     labels = [label for label, _ in rows]
     start = labels.index("Lody")
     assert labels[:start] == ["Host memory", "Swap", "CPU"], "host rows come first"
@@ -181,9 +190,7 @@ def test_the_oom_window_runs_from_the_first_counter_read_to_the_second(
     window: tuple[float, float] | None,
 ) -> None:
     """Attribution gets both ends of the window, and only when the count rose."""
-    real_observation = dashboard_api._lody_instance
     _stub_probes(monkeypatch)
-    monkeypatch.setattr(dashboard_api, "_lody_instance", real_observation)
     seen: list[tuple[float, float] | None] = []
     counts = iter(reads)
     clock = [100.0]
@@ -199,19 +206,17 @@ def test_the_oom_window_runs_from_the_first_counter_read_to_the_second(
 
     def observe(
         _unit: dict[str, str],
-        _timeout: float,
-        _sources: instance_api.Sources,
         moment: instance_api.Moment,
     ) -> instance_api.Instance:
         """Record the window the dashboard passes on."""
         seen.append(moment.rose_during)
         return _INSTANCE
 
-    monkeypatch.setattr(dashboard_api.instance_api, "observe", observe)
     monkeypatch.setattr(dashboard_api.mold_api, "mold_sample", sample)
-    sources = instance_api.Sources(clock=lambda: clock[0], oom_kills=read_counter)
+    counter = instance_api.Counter(clock=lambda: clock[0], oom_kills=read_counter)
     args = argparse.Namespace(sample=0.05, timeout=1.0, log_window=5.0)
-    dashboard_api.dashboard(args, {}, {"assessments": {}}, sources)
+    snapshots = dashboard_api.Snapshots({}, {"assessments": {}})
+    dashboard_api.dashboard(args, snapshots, counter, observe)
     assert seen == [window], "the window brackets the dashboard's sample"
 
 

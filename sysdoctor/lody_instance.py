@@ -8,6 +8,7 @@ and the time as a ``Moment``. ``lody_report`` words the result.
 
 import dataclasses
 import enum
+import functools
 import time
 import typing as typ
 from pathlib import Path
@@ -74,24 +75,45 @@ def local_midnight(now: float) -> float:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class Sources:
-    """Everything one observation reads from this host.
+class Processes:
+    """The process tree: ``root`` holds it, ``ticks`` is its ticks a second."""
 
-    ``proc_root`` holds the process tree and ``ticks`` is its clock ticks in a
-    second. ``logs`` is Lody's log directory, ``journal`` runs one journal
-    command, ``clock`` gives the time and ``oom_kills`` reads the unit cgroup's
-    counter. ``monotonic`` times the log scan's cap and ``day_start`` gives the
-    local midnight before a moment.
+    root: Path = Path("/proc")
+    ticks: int = dataclasses.field(default_factory=worker_api.clock_ticks)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Logs:
+    """Lody's logs: where they are, and the clocks a pass over them needs.
+
+    ``monotonic`` times the scan's cap and ``day_start`` gives the local
+    midnight before a moment.
     """
 
-    proc_root: Path = Path("/proc")
-    logs: Path = dataclasses.field(default_factory=files_api.log_directory)
-    journal: journal_api.JournalReader = activity_api.journal_output
-    ticks: int = dataclasses.field(default_factory=worker_api.clock_ticks)
-    clock: cabc.Callable[[], float] = time.time
-    oom_kills: cabc.Callable[[dict[str, str]], int | None] = oom_kills
+    directory: Path = dataclasses.field(default_factory=files_api.log_directory)
     monotonic: cabc.Callable[[], float] = time.monotonic
     day_start: cabc.Callable[[float], float] = local_midnight
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Counter:
+    """The unit cgroup's ``oom_kill`` counter, and the time of a reading."""
+
+    clock: cabc.Callable[[], float] = time.time
+    oom_kills: cabc.Callable[[dict[str, str]], int | None] = oom_kills
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Sources:
+    """The ports that observing reads this host through.
+
+    ``journal`` runs one journal command.
+    """
+
+    processes: Processes = dataclasses.field(default_factory=Processes)
+    logs: Logs = dataclasses.field(default_factory=Logs)
+    journal: journal_api.JournalReader = activity_api.journal_output
+    counter: Counter = dataclasses.field(default_factory=Counter)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -166,8 +188,11 @@ class Instance:
     is_first_worker: bool = False
 
 
+type KillReader = cabc.Callable[[], tuple[list[float], kills_api.JournalGap]]
+
+
 def _with_restarts(
-    instance: Instance, timeout: float, sources: Sources, moment: Moment
+    instance: Instance, logs: Logs, read_kills: KillReader, moment: Moment
 ) -> Instance:
     """Add today's restarts and their causes to an observation.
 
@@ -177,16 +202,16 @@ def _with_restarts(
         The observation, with ``restarts`` set to ``None`` when the logs cannot
         tell.
     """
-    since = sources.day_start(moment.now)
-    logs = scan_api.restart_lines(
-        restarts_api.read_from(since), sources.logs, sources.monotonic
+    since = logs.day_start(moment.now)
+    lines = scan_api.restart_lines(
+        restarts_api.read_from(since), logs.directory, logs.monotonic
     )
     seen = restarts_api.coverage(
-        logs.newest, since, missed=bool(logs.failed or logs.truncated)
+        lines.newest, since, missed=bool(lines.failed or lines.truncated)
     )
     # Without a log for today, older ones say nothing that may be shown.
     events = (
-        [] if seen is restarts_api.Coverage.NONE else lines_api.read_events(logs.text)
+        [] if seen is restarts_api.Coverage.NONE else lines_api.read_events(lines.text)
     )
     found = restarts_api.find_restarts(
         events,
@@ -194,11 +219,7 @@ def _with_restarts(
         instance.daemon_started,
         is_partial=seen is restarts_api.Coverage.PARTIAL,
     )
-    kills, gap = (
-        journal_api.kills(timeout, sources.journal)
-        if found
-        else ([], kills_api.JournalGap.NONE)
-    )
+    kills, gap = read_kills() if found else ([], kills_api.JournalGap.NONE)
     evidence = restarts_api.OomEvidence(tuple(kills), moment.rose_during)
     shown = restarts_api.shown(seen, restarts_api.attribute(found, evidence))
     return dataclasses.replace(
@@ -212,7 +233,9 @@ def _with_restarts(
     )
 
 
-def _with_processes(instance: Instance, main_pid: str, sources: Sources) -> Instance:
+def _with_processes(
+    instance: Instance, main_pid: str, processes: Processes
+) -> Instance:
     """Add the worker's process facts to an observation.
 
     Returns
@@ -220,7 +243,7 @@ def _with_processes(instance: Instance, main_pid: str, sources: Sources) -> Inst
     Instance
         The observation with the worker and its start, or why none is named.
     """
-    worker = worker_api.resolve_worker(main_pid, sources.proc_root)
+    worker = worker_api.resolve_worker(main_pid, processes.root)
     if worker.pid is None:
         reason = None if worker.missing else worker.reason
         problem = reason or Problem.NOT_RUNNING
@@ -229,7 +252,7 @@ def _with_processes(instance: Instance, main_pid: str, sources: Sources) -> Inst
         instance,
         worker=int(worker.pid),
         worker_started=worker_api.start_time(
-            worker.pid, sources.proc_root, sources.ticks
+            worker.pid, processes.root, processes.ticks
         ),
     )
 
@@ -278,5 +301,6 @@ def observe(
         instance = dataclasses.replace(instance, problem=Problem.UNIT_UNQUERIED)
     pid = unit.get("MainPID", "")
     if _is_running(unit.get("ActiveState"), pid):
-        instance = _with_processes(instance, pid, sources)
-    return _with_restarts(instance, timeout, sources, moment)
+        instance = _with_processes(instance, pid, sources.processes)
+    read_kills = functools.partial(journal_api.kills, timeout, sources.journal)
+    return _with_restarts(instance, sources.logs, read_kills, moment)

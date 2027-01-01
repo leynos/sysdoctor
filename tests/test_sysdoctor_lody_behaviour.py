@@ -70,14 +70,9 @@ def host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> types.SimpleNamespa
     journal: list[str] = []
 
     def probe(argv: list[str], _timeout: float) -> tuple[int, str, bool]:
-        """Answer the unit query and the journal reads; refuse everything else."""
+        """Answer the unit query; refuse everything else."""
         if argv[:3] == ["systemctl", "--user", "show"]:
             return 0, UNIT_SHOWN, False
-        if argv == command_api.LODY_OOM_JOURNAL:
-            return 0, "\n".join(journal), False
-        if argv == command_api.LODY_RELOAD_CHECK:
-            # This boot holds no record of a reload.
-            return 0, "", False
         return 1, "", True
 
     real_read = procfs_api.read
@@ -151,6 +146,25 @@ def no_log(host: types.SimpleNamespace) -> None:
     (host.home / ".lody" / "logs").mkdir(parents=True)
 
 
+def _ports(host: types.SimpleNamespace) -> instance_api.Sources:
+    """Read the fixture process tree, logs and journal at a fixed time."""
+
+    def read_journal(argv: list[str], _timeout: float) -> str:
+        """Answer the two journal reads."""
+        if argv == command_api.LODY_OOM_JOURNAL:
+            return "\n".join(host.journal)
+        # This boot holds no record of a reload.
+        assert argv == command_api.LODY_RELOAD_CHECK, argv
+        return ""
+
+    return instance_api.Sources(
+        instance_api.Processes(host.proc),
+        instance_api.Logs(host.home / ".lody" / "logs"),
+        read_journal,
+        instance_api.Counter(clock=lambda: NOW),
+    )
+
+
 def _command(
     host: types.SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
@@ -160,10 +174,7 @@ def _command(
     """Run ``sysdoctor`` wide enough that no row wraps."""
     argv = ["sysdoctor", "--sample", "0.05", "--width", "500", *options]
     monkeypatch.setattr(sys, "argv", argv)
-    sources = instance_api.Sources(
-        host.proc, host.home / ".lody" / "logs", clock=lambda: NOW
-    )
-    assert dashboard_api.main(sources) == 0, "the command succeeds"
+    assert dashboard_api.main(_ports(host)) == 0, "the command succeeds"
     return capsys.readouterr().out
 
 
@@ -265,10 +276,7 @@ def test_the_whole_table_at_the_default_width(
     monkeypatch.setattr(os, "get_terminal_size", _no_terminal)
     monkeypatch.setattr(os, "cpu_count", lambda: 8)
     monkeypatch.setattr(sys, "argv", ["sysdoctor", "--sample", "0.05"])
-    sources = instance_api.Sources(
-        host.proc, host.home / ".lody" / "logs", clock=lambda: NOW
-    )
-    assert dashboard_api.main(sources) == 0, "the command succeeds"
+    assert dashboard_api.main(_ports(host)) == 0, "the command succeeds"
     # The heading carries the moment of the run, which no fixture fixes.
     _heading, table = capsys.readouterr().out.split("\n", 1)
     assert table == snapshot, "the dashboard wraps at the default width"
