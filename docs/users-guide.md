@@ -223,8 +223,9 @@ two candidates.
 Every worker start after the daemon's first counts as a restart, once, whether
 or not a crash or a request explains it. A restart is dated by the crash; a
 crash whose replacement has not started yet already counts. The same holds for
-a remote restart, so a crash of its replacement is a second restart. The line
-forms are those of Lody 0.122.0.
+a remote restart, so a crash of its replacement is a second restart. The runner
+may log one retry several times, and it counts once. The line forms are those
+of Lody 0.122.0.
 
 A cause is one of:
 

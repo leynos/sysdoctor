@@ -229,11 +229,14 @@ as one restart. A restart is dated by the crash; a crash whose replacement has
 not started yet already counts. A remote restart is dated the same way, at its
 own line, because the runner writes it after the old worker has gone. The
 worker's heap-budget announcement is one with the exit that follows it. The
-runner logs a retry again when its delay runs out, and that repeat is not read.
-Without a log written today the restarts are unknown. It also attributes OOM
-kills from the unit journal and the rise of `memory.events` `oom_kill` across
-the dashboard's sample window. Only lines led by the writing component count,
-so quoted text in other log messages is not an event.
+runner publishes a waiting retry again, when its runtime probe gives up or its
+delay runs out, in whatever phase it is then in. So the same crash report with
+no spawn or start since is the same exit; a replacement that dies without a
+banner has its own spawn line, and counts. Without a log written today the
+restarts are unknown. It also attributes OOM kills from the unit journal and
+the rise of `memory.events` `oom_kill` across the dashboard's sample window.
+Only lines led by the writing component count, so quoted text in other log
+messages is not an event.
 
 The journal evidence is the user manager's own notice that the kernel's OOM
 killer took a process of the unit. The manager writes that notice again as each

@@ -47,6 +47,8 @@ HEAP = (
     "then restarting"
 )
 STARTED = "[start] Lody CLI v0.122.0"
+# Every replacement the runner launches, whether or not it lives to log a banner.
+SPAWNED = "[daemon-runner] [starting] CLI process spawned (PID 41)"
 
 
 @pytest.fixture
@@ -183,6 +185,7 @@ def test_two_oom_kills_are_counted_and_attributed(
         monkeypatch,
         tmp_path,
         _line(first, CRASH.format("signal")),
+        _line(first + 1, SPAWNED),
         _line(second, CRASH.format("signal")),
     )
     _journal(monkeypatch, first - 2, second + 1)
@@ -263,7 +266,11 @@ def _row_after(
     crashes: list[tuple[float, str]],
 ) -> str:
     """Render the row for these crashes, with a worker started after the last."""
-    lines = [_line(stamp, CRASH.format(code)) for stamp, code in crashes]
+    lines = [
+        _line(stamp + offset, message)
+        for stamp, code in crashes
+        for offset, message in enumerate((CRASH.format(code), SPAWNED))
+    ]
     _logs(monkeypatch, tmp_path, *lines)
     _journal(monkeypatch)
     return instance_api.render(_observe(_tree(tmp_path, crashes[-1][0] + 1)))

@@ -38,18 +38,29 @@ LAUNCHED = "[daemon-runner] Lody CLI v0.122.0"
 WORKER = "[start] Lody CLI v0.122.0"
 HEAP = "[start] Loro WebAssembly live heap stays over its limit, then restarting"
 REMOTE = "[daemon-runner] Worker requested remote restart; respawning."
+PREPARING = "[daemon-runner] [starting] Preparing CLI process"
+SPAWNED = "[daemon-runner] [starting] CLI process spawned (PID 41)"
 CRASHED = "Worker crashed with exit code 1; retrying in 1s"
 EXHAUSTED = "Worker exhausted its V8 heap; retrying in 1s"
 OLDER = "Sun 2026-12-06 19:00:00 CET"
 TODAY = "Tue 2026-12-08 10:00:00 CET"
 
 
-def _retry(reason: str) -> tuple[str, str]:
-    """Render a retry as the supervisor logs it: again when the timer fires."""
-    return (
-        f"[daemon-runner] [reconnecting] {reason}",
-        f"[daemon-runner] [starting] {reason}",
+def _retry(reason: str) -> tuple[str, ...]:
+    """Render one retry as the supervisor may log it, once in each phase.
+
+    It publishes the retry again when the runtime probe gives up, and when the
+    timer fires.
+    """
+    return tuple(
+        f"[daemon-runner] [{phase}] {reason}"
+        for phase in ("reconnecting", "reconnecting", "offline", "starting")
     )
+
+
+def _run(reason: str) -> tuple[str, ...]:
+    """Render a replacement that is spawned and then goes without a banner."""
+    return (PREPARING, SPAWNED, *_retry(reason))
 
 
 def _causes(*messages: str, launched: float | None = None) -> list[str]:
@@ -71,10 +82,11 @@ def _causes(*messages: str, launched: float | None = None) -> list[str]:
         ),
         pytest.param((*_retry(EXHAUSTED), WORKER), ["V8 heap exhausted"], id="v8-heap"),
         pytest.param((*_retry(CRASHED), WORKER), ["exit code 1"], id="crash-once"),
+        pytest.param(_retry(CRASHED), ["exit code 1"], id="one-retry-many-phases"),
         pytest.param(
-            (*_retry(CRASHED), *_retry(CRASHED)),
+            (*_run(CRASHED), *_run(CRASHED)),
             ["exit code 1", "exit code 1"],
-            id="retries-without-a-worker",
+            id="replacements-without-a-banner",
         ),
         pytest.param(
             (WORKER, LAUNCHED, WORKER), ["unknown"], id="the-daemon-restarted"
@@ -101,13 +113,13 @@ def test_without_the_supervisors_line_the_daemons_start_marks_the_launch(
 
 
 EPISODES = {
-    "crash": (*_retry(CRASHED), WORKER),
-    "no-worker": _retry(CRASHED),
+    "crash": (*_run(CRASHED), WORKER),
+    "no-worker": _run(CRASHED),
     "heap": (HEAP, WORKER),
-    "heap-reported": (HEAP, *_retry(CRASHED), WORKER),
+    "heap-reported": (HEAP, *_run(CRASHED), WORKER),
     "remote": (REMOTE, WORKER),
-    "remote-then-crash": (REMOTE, *_retry(CRASHED), WORKER),
-    "v8": (*_retry(EXHAUSTED), WORKER),
+    "remote-then-crash": (REMOTE, *_run(CRASHED), WORKER),
+    "v8": (*_run(EXHAUSTED), WORKER),
     "bare": (WORKER,),
 }
 

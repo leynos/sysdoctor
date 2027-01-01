@@ -36,12 +36,13 @@ RELOAD_ECHO_SECONDS = 1.0
 # Only lines written by these components count, so that the same words quoted
 # inside another log message are not mistaken for an event.
 _PREFIX = r"^\S+ \[[A-Z]+\] "
-# The runner logs a retry again, as "[starting]", when its delay runs out.
-_RUNNER = _PREFIX + r"\[daemon-runner\] (?:\[(?!starting\])[^\]]*\] )*"
+_RUNNER = _PREFIX + r"\[daemon-runner\] (?:\[[^\]]*\] )*"
+# The report is the runner's own words, which it may publish more than once.
 CRASH = re.compile(
-    _RUNNER + r"(?:Worker crashed with exit code (\w{1,16})"
-    r"|Worker exhausted its V8 heap); retrying"
+    _RUNNER + r"(?P<report>(?:Worker crashed with exit code (?P<code>\w{1,16})"
+    r"|Worker exhausted its V8 heap); retrying.*)"
 )
+SPAWNED = re.compile(_RUNNER + "CLI process spawned")
 REMOTE = re.compile(_RUNNER + r"Worker requested remote restart; respawning")
 LAUNCHED = re.compile(_RUNNER + r"Lody CLI v")
 PLANNED = re.compile(
@@ -83,19 +84,23 @@ def _exit_cause(code: str) -> str:
     return f"exit code {code}" if code.isdigit() else code
 
 
-def _reported_cause(line: str) -> str | None:
+def _reported_exit(line: str) -> tuple[str, str] | None:
     """Read why the runner says its worker went.
 
     Returns
     -------
-    str | None
-        The cause, or ``None`` for a line that reports no exit.
+    tuple[str, str] | None
+        The cause, and the crash report that a repeat would carry again, which
+        is empty for a restart request. ``None`` for a line that reports no
+        exit.
     """
     if REMOTE.match(line):
-        return REMOTE_RESTART
+        return REMOTE_RESTART, ""
     if not (crash := CRASH.match(line)):
         return None
-    return V8_EXHAUSTED if crash[1] is None else _exit_cause(crash[1])
+    code = crash["code"]
+    cause = V8_EXHAUSTED if code is None else _exit_cause(code)
+    return cause, crash["report"]
 
 
 def _stamped_lines(text: str) -> list[tuple[float, str]]:
@@ -126,15 +131,15 @@ def is_restart_line(line: str) -> bool:
     Returns
     -------
     bool
-        Whether it records a crash, a restart request, or the start of the
-        runner or a worker.
+        Whether it records a crash, a restart request, a spawn, or the start
+        of the runner or a worker.
 
     Examples
     --------
     >>> is_restart_line("2026-01-02T03:04:05.000Z [INFO] [agent] done")
     False
     """
-    patterns = (CRASH, REMOTE, LAUNCHED, PLANNED, STARTED)
+    patterns = (CRASH, REMOTE, SPAWNED, LAUNCHED, PLANNED, STARTED)
     return any(pattern.match(line) for pattern in patterns)
 
 
@@ -146,31 +151,43 @@ class _History:
     and ``is_launching`` is set between the runner's own first line and that
     worker's. ``is_heap_announced`` is set while the worker that announced a
     heap restart has not gone, and ``is_counted`` once the runner has reported
-    an exit whose replacement has not started yet.
+    an exit whose replacement has not started yet. ``reported`` is the last
+    crash report, until another worker has been launched: the runner publishes
+    a waiting retry again, in whatever phase it is then in.
     """
 
     launched: float | None = None
     is_launching: bool = False
     is_heap_announced: bool = False
     is_counted: bool = False
+    reported: str = ""
     found: list[Restart] = dataclasses.field(default_factory=list)
 
     def read(self, stamp: float, line: str) -> None:
         """Take one line into account."""
         if PLANNED.match(line):
             self.is_heap_announced = True
+        elif SPAWNED.match(line):
+            self.reported = ""
         elif LAUNCHED.match(line):
             self.is_launching, self.is_heap_announced = True, False
-            self.is_counted = False
+            self.is_counted, self.reported = False, ""
         elif STARTED.match(line):
+            self.reported = ""
             self._start(stamp)
-        elif cause := _reported_cause(line):
-            # The runner writes these once the old worker has gone.
-            if self.is_heap_announced:
-                cause = HEAP_BUDGET
-            self.found.append(Restart(stamp, cause))
-            self.is_counted = True
-            self.is_heap_announced = self.is_launching = False
+        elif exited := _reported_exit(line):
+            self._exit(stamp, *exited)
+
+    def _exit(self, stamp: float, cause: str, report: str) -> None:
+        """Count an exit that the runner reports, unless it is a repeat."""
+        if report and report == self.reported:
+            return
+        # The runner writes these once the old worker has gone.
+        if self.is_heap_announced:
+            cause = HEAP_BUDGET
+        self.found.append(Restart(stamp, cause))
+        self.is_counted, self.reported = True, report
+        self.is_heap_announced = self.is_launching = False
 
     def _start(self, stamp: float) -> None:
         """Count a worker start that is neither counted nor the daemon's own."""
@@ -192,7 +209,8 @@ def parse_restarts(
 
     An exit that the runner reports, a crash or a remote restart request, is
     one restart, dated by that line whether or not a new worker has started,
-    and the start that follows it adds nothing. A heap restart that the worker
+    and the start that follows it adds nothing. The same crash report again,
+    with no spawn or start between, is the same exit. A heap restart that the worker
     announced is one with the exit or the start that follows, and is not a
     restart until then. A worker start that nothing explains is one too, with
     an unknown cause, unless it is the first after the daemon's own start.

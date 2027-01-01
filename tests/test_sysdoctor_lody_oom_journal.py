@@ -12,6 +12,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from test_sysdoctor_lody_instance import (
     CRASH,
+    SPAWNED,
     _journal,
     _line,
     _logs,
@@ -165,7 +166,11 @@ def test_two_real_kills_on_a_day_without_a_reload(
 ) -> None:
     """A reload line from earlier in the boot is enough to name both kills."""
     first, second = _utc(8, 12, 0), _utc(8, 12, 30)
-    crashes = (_line(stamp, CRASH.format("signal")) for stamp in (first, second))
+    crashes = (
+        _line(first, CRASH.format("signal")),
+        _line(first + 1, SPAWNED),
+        _line(second, CRASH.format("signal")),
+    )
     _logs(monkeypatch, tmp_path, *crashes)
     _journal(
         monkeypatch,
