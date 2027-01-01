@@ -37,23 +37,23 @@ __all__ = ["fixed_clock", "restored_zone"]
 pytestmark = pytest.mark.usefixtures(fixed_clock.__name__)
 
 
-def test_the_query_reads_the_managers_messages_not_the_units_output() -> None:
-    """Keep the read fast and complete on a busy journal.
+def test_the_query_reads_indexed_fields_of_the_managers_messages() -> None:
+    """Keep the read fast on a large journal.
 
-    ``-u UNIT`` with ``--grep`` searches everything the unit ever wrote, which
-    on a busy host takes longer than a probe may. The manager writes both
-    messages, so matching the writer is enough; its reload message names no
-    unit, so the notice's unit is read from a field.
+    ``--grep`` reads every message the manager ever wrote, and ``-u UNIT``
+    everything the unit wrote; either can outlast a probe. Indexed fields name
+    the two messages directly: the OOM notice's message ID, and the function
+    that logs a reload, whose messages have no ID.
     """
     vector = command_api.LODY_OOM_JOURNAL
-    options = set(vector)
-    wanted = {
+    start = vector.index("MESSAGE_ID=fe6faa94e7774663a0da52717891d8ef")
+    assert vector[start + 1 : start + 4] == [
+        "+",
         "_COMM=systemd",
-        "killed by the OOM killer|Reloading finished",
-        "--output-fields=MESSAGE,USER_UNIT",
-    }
-    assert wanted <= options, "the manager's two messages, with the notice's unit"
-    assert "-u" not in options, "never the unit's whole output"
+        "CODE_FUNC=invoke_main_loop",
+    ], "the notice by its ID, or a reload by the manager's function"
+    assert {"--grep", "-u"}.isdisjoint(vector), "no scan of message text or unit"
+    assert "--output-fields=MESSAGE,USER_UNIT" in vector, "the notice's unit"
 
 
 def _row(
@@ -87,6 +87,17 @@ def test_only_a_genuine_notice_names_a_kill_after_a_reload(
     )
     assert f"13:00 {cause})" in _row(monkeypatch, tmp_path, crash, *records), (
         "a repeated notice names no kill"
+    )
+
+
+def test_the_start_of_a_reload_does_not_discredit_a_notice(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The same function logs "Reloading...", which repeats no notice."""
+    crash = _utc(8, 12, 0)
+    records = (_record(crash - 3.5, "Reloading..."), _record(crash - 3))
+    assert "13:00 OOM kill)" in _row(monkeypatch, tmp_path, crash, *records), (
+        "only a finished reload repeats notices"
     )
 
 

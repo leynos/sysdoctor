@@ -69,19 +69,22 @@ LODY_JOURNAL_TAIL = [
 ]
 # Records of one OOM read; a full result may have dropped older ones.
 LODY_OOM_RECORDS = 2000
-# Both messages are the user manager's own, so match the writer. "-u UNIT" with
-# "--grep" searches all the unit ever wrote, which outlasts a probe on a busy
-# journal. The reload message names no unit, so the notice's unit is a field.
+# Indexed fields only: "--grep" reads every message the manager wrote, which
+# outlasts a probe on a large journal. The ID is systemd's
+# SD_MESSAGE_UNIT_OUT_OF_MEMORY. "Reloading finished" has none, so it is found
+# by the function that logs it, an internal name: if a systemd release renames
+# it, reload lines go missing and repeated notices are read as kills.
 LODY_OOM_JOURNAL = [
     "journalctl",
     "--user",
-    "_COMM=systemd",
     # Restarts are counted from local midnight; a kill just before it can
     # still explain the first of them.
     "--since",
     "yesterday",
-    "--grep",
-    "killed by the OOM killer|Reloading finished",
+    "MESSAGE_ID=fe6faa94e7774663a0da52717891d8ef",
+    "+",
+    "_COMM=systemd",
+    "CODE_FUNC=invoke_main_loop",
     "--no-pager",
     "-n",
     str(LODY_OOM_RECORDS),

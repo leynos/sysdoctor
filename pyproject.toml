@@ -600,6 +600,10 @@ reason = "Unrelated one-line environment overrides: a test zone and a test cache
 members = ["tests/test_sysdoctor_lody_oom_journal.py", "tests/test_sysdoctor_lody_restart_evidence.py"]
 reason = "Both modules import the same synthetic Lody host helpers and clock fixtures; their cases share no logic."
 
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_lody_oom_journal.py", "tests/test_sysdoctor_buildlimits_admission.py"]
+reason = "Both open with the same test-library imports; their cases share no subject."
+
 # Skylos treats test-classified paths as entry points, so Vulture supplies
 # dead-helper detection there. Names collected by pytest are entry points;
 # their function bodies and all other definitions remain checked.
