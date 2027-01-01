@@ -27,7 +27,7 @@ from test_sysdoctor_lody_instance import (
 
 import sysdoctor.command as command_api
 import sysdoctor.command_journals as journals_api
-import sysdoctor.lody_instance as instance_api
+import sysdoctor.lody_report as report_api
 import sysdoctor.lody_restarts as restarts_api
 
 if typ.TYPE_CHECKING:
@@ -62,9 +62,9 @@ def _row(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, crash: float, *records: str
 ) -> str:
     """Render the row for one crash beside these journal messages."""
-    _logs(monkeypatch, tmp_path, _line(crash, CRASH.format("signal")))
+    _logs(tmp_path, _line(crash, CRASH.format("signal")))
     _journal(monkeypatch, records=records)
-    return instance_api.render(_observe(_tree(tmp_path, crash + 1)))
+    return report_api.render(_observe(_tree(tmp_path, crash + 1)))
 
 
 @pytest.mark.parametrize(
@@ -138,13 +138,13 @@ def test_notices_without_a_reload_record_since_yesterday(
     """
     (before, boot), (cause, checked) = journal, expected
     crash = _utc(8, 12, 0)
-    _logs(monkeypatch, tmp_path, _line(crash, CRASH.format("signal")))
+    _logs(tmp_path, _line(crash, CRASH.format("signal")))
     calls = _journal(
         monkeypatch,
         records=tuple(_record(crash - seconds) for seconds in before),
         boot=None if boot is None else tuple(_record(crash, text) for text in boot),
     )
-    row = instance_api.render(_observe(_tree(tmp_path, crash + 1)))
+    row = report_api.render(_observe(_tree(tmp_path, crash + 1)))
     assert f"13:00 {cause}" in row, row
     assert (command_api.LODY_RELOAD_CHECK in calls) is checked, (
         "the second read happens only for repeated notices"
@@ -171,13 +171,13 @@ def test_two_real_kills_on_a_day_without_a_reload(
         _line(first + 1, SPAWNED),
         _line(second, CRASH.format("signal")),
     )
-    _logs(monkeypatch, tmp_path, *crashes)
+    _logs(tmp_path, *crashes)
     _journal(
         monkeypatch,
         records=(_record(first - 3), _record(second - 3)),
         boot=tuple(_record(_utc(6, 12, 0), text) for text in boot),
     )
-    row = instance_api.render(_observe(_tree(tmp_path, second + 1)))
+    row = report_api.render(_observe(_tree(tmp_path, second + 1)))
     assert f"13:00 {cause}, 13:30 {cause}" in row, row
 
 
@@ -186,10 +186,10 @@ def test_any_reload_line_since_yesterday_spares_the_second_read(
 ) -> None:
     """With a reload line already read, repeated notices need no check."""
     crash = _utc(8, 12, 0)
-    _logs(monkeypatch, tmp_path, _line(crash, CRASH.format("signal")))
+    _logs(tmp_path, _line(crash, CRASH.format("signal")))
     records = (_reloaded(crash - 90), _record(crash - 60), _record(crash - 3))
     calls = _journal(monkeypatch, records=records)
-    row = instance_api.render(_observe(_tree(tmp_path, crash + 1)))
+    row = report_api.render(_observe(_tree(tmp_path, crash + 1)))
     assert "13:00 OOM kill)" in row, row
     assert command_api.LODY_RELOAD_CHECK not in calls, "no second read"
 
@@ -218,13 +218,11 @@ def test_many_kills_without_a_crash_line_are_not_restarts(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The kernel can kill a worker's child many times without a restart."""
-    _logs(monkeypatch, tmp_path, _line(_utc(8, 9, 0), "[agent] done"))
+    _logs(tmp_path, _line(_utc(8, 9, 0), "[agent] done"))
     calls = _journal(monkeypatch, *(_utc(8, 12, minute) for minute in range(20)))
     observed = _observe(_tree(tmp_path))
     assert observed.restarts == (), "only Lody's log lines record restarts"
-    assert "(0 restarts today)" in instance_api.render(observed), (
-        "and the row says none"
-    )
+    assert "(0 restarts today)" in report_api.render(observed), "and the row says none"
     assert not calls, "there is no crash to attribute"
 
 

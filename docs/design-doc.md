@@ -220,23 +220,26 @@ failed `stat`, and an unlistable directory count as failed reads: the row says
 content is a third state, distinct from a failed read, and the row says that
 earlier content was not scanned.
 
-`lody_instance.observe` builds the `Lody instance` row and the `lody` JSON
-object from one observation. The daemon's start is read once, from the unit's
-own property, and `lody_journal` reads the OOM journal. A kill at the exit of
-an announced heap restart is named with it. `lody_restarts` is pure: it counts
-each exit that the runner reports, and each worker start that nothing explains,
-as one restart. A restart is dated by the crash; a crash whose replacement has
-not started yet already counts. A remote restart is dated the same way, at its
-own line, because the runner writes it after the old worker has gone. The
-worker's heap-budget announcement is one with the exit that follows it. The
-runner publishes a waiting retry again, when its runtime probe gives up or its
-delay runs out, in whatever phase it is then in. So the same crash report with
-no spawn or start since is the same exit; a replacement that dies without a
-banner has its own spawn line, and counts. Without a log written today the
-restarts are unknown. It also attributes OOM kills from the unit journal and
-the rise of `memory.events` `oom_kill` across the dashboard's sample window.
-Only lines led by the writing component count, so quoted text in other log
-messages is not an event.
+`lody_instance.observe` makes one observation, which `lody_report` presents as
+the `Lody instance` row and the `lody` JSON object. The caller reads the clock
+once and passes it in, with the places to read from, so presentation reads
+nothing. The daemon's start is read once, from the unit's own property, and
+`lody_journal` reads the OOM journal. A kill at the exit of an announced heap
+restart is named with it. `lody_log_lines` turns Lody's log lines into typed
+events, and `lody_restarts`, which is pure, counts each exit that the runner
+reports, and each worker start that nothing explains, as one restart. A restart
+is dated by the crash; a crash whose replacement has not started yet already
+counts. A remote restart is dated the same way, at its own line, because the
+runner writes it after the old worker has gone. The worker's heap-budget
+announcement is one with the exit that follows it. The runner publishes a
+waiting retry again, when its runtime probe gives up or its delay runs out, in
+whatever phase it is then in. So the same crash report with no spawn or start
+since is the same exit; a replacement that dies without a banner has its own
+spawn line, and counts. Without a log written today the restarts are unknown.
+`lody_restarts` also attributes OOM kills from the unit journal and the rise of
+`memory.events` `oom_kill` across the dashboard's sample window. Only lines led
+by the writing component count, so quoted text in other log messages is not an
+event.
 
 The journal evidence is the user manager's own notice that the kernel's OOM
 killer took a process of the unit. The manager writes that notice again as each

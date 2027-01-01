@@ -589,24 +589,36 @@ unit = "tests/test_sysdoctor_cli.py"
 reason = "Imported test scenarios keep explicit arrangements and semantic assertions for separate contracts. Imported locations: tests/test_sysdoctor_cli.py:56-56, tests/test_sysdoctor_cli.py:65-65. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
 
 [[tool.duplication_gate.allow]]
-unit = "tests/test_sysdoctor_lody_instance.py"
-reason = "Rereading the zone is one call, needed both after setting TZ and after restoring it. Locations: the restored_zone and fixed_clock fixtures."
-
-[[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_lody_instance.py", "tests/test_sysdoctor_buildlimits_probe.py"]
-reason = "Unrelated one-line environment overrides: a test zone and a test cache location."
+reason = "Unrelated one-line environment overrides: a test zone and a test cache location. See docs/developers-guide.md#lody-restart-test-duplication."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_lody_claims.py", "tests/test_sysdoctor_lody_oom_journal.py", "tests/test_sysdoctor_lody_restart_evidence.py", "tests/test_sysdoctor_lody_replacements.py"]
-reason = "Each module imports the same synthetic Lody host helpers and clock fixtures; their cases share no logic."
+reason = "Each module imports the same synthetic Lody host helpers and clock fixtures; their cases share no logic. See docs/developers-guide.md#lody-restart-test-duplication."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_lody_claims.py", "tests/test_sysdoctor_lody_replacements.py"]
-reason = "Arranging an empty Lody log directory is one call, made by cases that then assert different claims."
+reason = "Arranging an empty Lody log directory is one call, made by cases that then assert different claims. See docs/developers-guide.md#lody-restart-test-duplication."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_lody_oom_journal.py", "tests/test_sysdoctor_buildlimits_admission.py", "tests/test_sysdoctor_lody_replacements.py"]
-reason = "Each opens with the same test-library imports; their cases share no subject."
+reason = "Each opens with the same test-library imports; their cases share no subject. See docs/developers-guide.md#lody-restart-test-duplication."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_lody_claims.py", "tests/test_sysdoctor_lody_behaviour.py"]
+reason = "Each module imports the shared synthetic Lody host helpers, the clock fixtures and the modules under test; their cases share no logic. See docs/developers-guide.md#lody-restart-test-duplication."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_lody_behaviour.py", "tests/test_sysdoctor_lody_replacements.py"]
+reason = "Each module imports the shared synthetic Lody host helpers, the clock fixtures and the modules under test; their cases share no logic. See docs/developers-guide.md#lody-restart-test-duplication."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_lody_claims.py", "tests/test_sysdoctor_lody_instance.py"]
+reason = "Each module imports the shared synthetic Lody host helpers, the clock fixtures and the modules under test; their cases share no logic. See docs/developers-guide.md#lody-restart-test-duplication."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_lody_behaviour.py", "tests/test_sysdoctor_admission_behaviour.py"]
+reason = "Each behaviour module opens with the pytest-bdd imports and the helpers of the command it drives. See docs/developers-guide.md#lody-restart-test-duplication."
 
 # Skylos treats test-classified paths as entry points, so Vulture supplies
 # dead-helper detection there. Names collected by pytest are entry points;

@@ -2,7 +2,7 @@
 
 A busy day's log is far larger than the budget the other Lody rows read, and a
 restart early in the day would fall outside it. This pass reads every log of
-the day line by line and keeps only the lines ``lody_restarts`` understands, so
+the day line by line and keeps only the lines ``lody_log_lines`` understands, so
 it holds little memory. It stops at a byte cap or a time cap, and says so.
 """
 
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import sysdoctor.activity as activity_api
 import sysdoctor.lody_archive as archive_api
-import sysdoctor.lody_restarts as restarts_api
+import sysdoctor.lody_log_lines as lines_api
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -76,7 +76,7 @@ class _Pass:
         if not any(marker in raw for marker in MARKERS):
             return
         line = raw.decode(errors="replace").rstrip("\r\n")
-        if restarts_api.is_restart_line(line):
+        if lines_api.is_restart_line(line):
             self.kept.append(line)
 
 
@@ -124,13 +124,26 @@ def _modified(path: Path) -> float:
         return 0.0
 
 
-def restart_lines(since: float) -> RestartLines:
+def log_directory() -> Path:
+    """Name the directory that Lody writes its logs to.
+
+    Returns
+    -------
+    Path
+        ``.lody/logs`` in the caller's home.
+    """
+    return Path.home() / ".lody/logs"
+
+
+def restart_lines(since: float, logs: Path) -> RestartLines:
     """Gather the restart lines from every log modified since a moment.
 
     Parameters
     ----------
     since : float
         Oldest modification time, as epoch seconds.
+    logs : Path
+        Lody's log directory.
 
     Returns
     -------
@@ -139,11 +152,11 @@ def restart_lines(since: float) -> RestartLines:
         files are read first, so a cap loses the oldest.
     """
     try:
-        next((Path.home() / ".lody/logs").iterdir(), None)
+        next(logs.iterdir(), None)
     except OSError:
         # A missing directory too: it cannot show that nothing happened.
         return RestartLines("", failed=1)
-    found = activity_api.scan_logs(since)
+    found = activity_api.scan_logs(since, logs)
     scan = _Pass(BYTE_CAP, time.monotonic() + TIME_CAP_SECONDS)
     read, failed, newest = 0, found.unreadable, -math.inf
     for path in sorted(found.paths, key=_modified, reverse=True):

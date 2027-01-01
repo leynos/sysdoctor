@@ -9,7 +9,6 @@ import json
 import os
 import time
 import typing as typ
-from pathlib import Path
 
 import pytest
 from test_sysdoctor_lody_runner import (
@@ -23,10 +22,12 @@ from test_sysdoctor_lody_runner import (
 import sysdoctor.command as command_api
 import sysdoctor.dashboard as dashboard_api
 import sysdoctor.lody_instance as instance_api
+import sysdoctor.lody_report as report_api
 import sysdoctor.lody_worker as worker_api
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    from pathlib import Path
 
     from syrupy.assertion import SnapshotAssertion
 
@@ -60,11 +61,10 @@ def restored_zone() -> cabc.Iterator[None]:
 
 @pytest.fixture
 def fixed_clock(restored_zone: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pin the zone, the present and the tick rate."""
+    """Pin the zone and the tick rate."""
     del restored_zone  # Set up first, so that it is torn down last.
     monkeypatch.setenv("TZ", "CET-1")
     time.tzset()
-    monkeypatch.setattr(instance_api.time, "time", lambda: NOW)
     monkeypatch.setattr(worker_api.os, "sysconf", lambda _name: TICKS)
 
 
@@ -82,14 +82,11 @@ def _line(stamp: float, message: str) -> str:
     return f"{moment:%Y-%m-%dT%H:%M:%S}.000Z [INFO] {message}"
 
 
-def _logs(
-    monkeypatch: pytest.MonkeyPatch, home: Path, *lines: str, name: str = "2026-12-08"
-) -> None:
-    """Point Lody's log directory at a temporary home holding these lines."""
+def _logs(home: Path, *lines: str, name: str = "2026-12-08") -> None:
+    """Write these lines as a day's log under a temporary home."""
     logs = home / ".lody" / "logs"
     logs.mkdir(parents=True)
     (logs / f"{name}.log").write_text("\n".join(lines) + "\n")
-    monkeypatch.setattr(Path, "home", lambda: home)
 
 
 OOM_MESSAGE = (
@@ -151,23 +148,30 @@ def _tree(tmp_path: Path, worker_start: float | None = DAEMON_START) -> Path:
     return proc
 
 
+def _sources(proc: Path) -> instance_api.Sources:
+    """Read at the fixed present, from a fake procfs and the logs beside it."""
+    return instance_api.Sources(NOW, proc, proc.parent / ".lody" / "logs")
+
+
 def _observe(
-    proc: Path, rose: tuple[float, float] | None = None
+    proc: Path,
+    rose: tuple[float, float] | None = None,
+    unit: dict[str, str] = UNIT,
 ) -> instance_api.Instance:
     """Observe the running unit against a fake procfs."""
-    return instance_api.observe(UNIT, 3, rose, proc)
+    return instance_api.observe(unit, 3, _sources(proc), rose)
 
 
 def test_a_worker_launched_with_the_daemon_is_said_to_be(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Without a restart there is no restart note and no journal query."""
-    _logs(monkeypatch, tmp_path, _line(_utc(8, 9, 0), STARTED))
+    _logs(tmp_path, _line(_utc(8, 9, 0), STARTED))
     calls = _journal(monkeypatch)
     # Today, so that the scan of today's restarts covers the daemon's life.
     unit = UNIT | {"ExecMainStartTimestamp": "Tue 2026-12-08 10:00:00 CET"}
     proc = _tree(tmp_path, _utc(8, 9, 0) + 1)
-    row = instance_api.render(instance_api.observe(unit, 3, None, proc))
+    row = report_api.render(_observe(proc, unit=unit))
     assert row.startswith("daemon started Tue 2026-12-08 10:00:00 CET; "), (
         "the unit's own start leads"
     )
@@ -182,7 +186,6 @@ def test_two_oom_kills_are_counted_and_attributed(
     """A journalled kill shortly before each crash names its cause."""
     first, second = _utc(8, 16, 18), _utc(8, 16, 47)
     _logs(
-        monkeypatch,
         tmp_path,
         _line(first, CRASH.format("signal")),
         _line(first + 1, SPAWNED),
@@ -190,12 +193,12 @@ def test_two_oom_kills_are_counted_and_attributed(
     )
     _journal(monkeypatch, first - 2, second + 1)
     observed = _observe(_tree(tmp_path, second + 1))
-    row = instance_api.render(observed)
+    row = report_api.render(observed)
     assert "; worker started Tue 2026-12-08 17:47:01 CET " in row, "latest worker"
     assert "(2 restarts today: 17:18 OOM kill, 17:47 OOM kill)" in row, (
         "both kills show although the unit never restarted"
     )
-    worker = instance_api.as_json(observed)["worker"]
+    worker = report_api.as_json(observed)["worker"]
     assert [item["cause"] for item in worker["restarts"]] == ["OOM kill"] * 2, (
         "JSON carries the same restarts"
     )
@@ -211,9 +214,9 @@ def test_a_crash_without_oom_evidence_keeps_its_exit(
 ) -> None:
     """A kill long before the crash does not explain it."""
     crash = _utc(8, 12, 0)
-    _logs(monkeypatch, tmp_path, _line(crash, CRASH.format(code)))
+    _logs(tmp_path, _line(crash, CRASH.format(code)))
     _journal(monkeypatch, crash - 60)
-    row = instance_api.render(_observe(_tree(tmp_path, crash + 1)))
+    row = report_api.render(_observe(_tree(tmp_path, crash + 1)))
     assert f"(1 restart today: 13:00 {cause})" in row, "the runner's report is kept"
 
 
@@ -231,12 +234,11 @@ def test_a_planned_heap_restart_counts_once(
     start = _utc(8, 12, 0)
     lines = [HEAP, *after]
     _logs(
-        monkeypatch,
         tmp_path,
         *(_line(start + index, text) for index, text in enumerate(lines)),
     )
     _journal(monkeypatch)
-    row = instance_api.render(_observe(_tree(tmp_path, start + 3)))
+    row = report_api.render(_observe(_tree(tmp_path, start + 3)))
     assert "(1 restart today: 13:00 heap budget)" in row, (
         "a planned restart is counted once"
     )
@@ -255,7 +257,7 @@ def test_lines_that_record_no_restart(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, message: str
 ) -> None:
     """A pending restart and words quoted by other components are not events."""
-    _logs(monkeypatch, tmp_path, _line(_utc(8, 12, 0), message))
+    _logs(tmp_path, _line(_utc(8, 12, 0), message))
     _journal(monkeypatch)
     assert _observe(_tree(tmp_path)).restarts == (), "nothing has restarted"
 
@@ -271,9 +273,9 @@ def _row_after(
         for stamp, code in crashes
         for offset, message in enumerate((CRASH.format(code), SPAWNED))
     ]
-    _logs(monkeypatch, tmp_path, *lines)
+    _logs(tmp_path, *lines)
     _journal(monkeypatch)
-    return instance_api.render(_observe(_tree(tmp_path, crashes[-1][0] + 1)))
+    return report_api.render(_observe(_tree(tmp_path, crashes[-1][0] + 1)))
 
 
 def test_the_local_day_spans_two_utc_dates(
@@ -292,12 +294,12 @@ def test_a_heap_restart_that_straddles_midnight_counts_today(
 ) -> None:
     """The restart happens when the new worker starts, not when announced."""
     announced = _utc(7, 22, 59, 30)  # 23:59:30 on the 7th in the zone.
-    _logs(monkeypatch, tmp_path, _line(announced, HEAP), name="2026-12-07")
+    _logs(tmp_path, _line(announced, HEAP), name="2026-12-07")
     logs = tmp_path / ".lody" / "logs"
     os.utime(logs / "2026-12-07.log", (announced, announced))
     (logs / "2026-12-08.log").write_text(_line(_utc(7, 23, 0, 30), STARTED) + "\n")
     _journal(monkeypatch)
-    row = instance_api.render(_observe(_tree(tmp_path)))
+    row = report_api.render(_observe(_tree(tmp_path)))
     assert "(1 restart today: 00:00 heap budget)" in row, row
 
 
@@ -317,9 +319,9 @@ def test_a_missing_worker_is_a_finding(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The supervisor with no child is between restarts or has given up."""
-    _logs(monkeypatch, tmp_path, _line(_utc(8, 12, 0), CRASH.format("1")))
+    _logs(tmp_path, _line(_utc(8, 12, 0), CRASH.format("1")))
     _journal(monkeypatch)
-    row = instance_api.render(_observe(_tree(tmp_path, None)))
+    row = report_api.render(_observe(_tree(tmp_path, None)))
     assert "; worker not running (1 restart today: 13:00 exit code 1);" in row, (
         "the absent worker and its last crash both show"
     )
@@ -329,11 +331,11 @@ def test_an_ambiguous_worker_is_not_called_stopped(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Two candidates are unknown, not absent."""
-    _logs(monkeypatch, tmp_path)
+    _logs(tmp_path)
     _journal(monkeypatch)
     proc = _tree(tmp_path)
     _process(proc, "201", WORKER_ARGV, (RUNNER_PID, 0))
-    row = instance_api.render(_observe(proc))
+    row = report_api.render(_observe(proc))
     assert "worker unknown: Lody runner" in row, "the reason is given"
     assert "worker not running" not in row, "ambiguity is not absence"
 
@@ -342,10 +344,12 @@ def test_an_inactive_unit_has_no_worker(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A stopped daemon is not looked up in procfs."""
-    _logs(monkeypatch, tmp_path)
+    _logs(tmp_path)
     _journal(monkeypatch)
-    observed = instance_api.observe({"ActiveState": "failed"}, 3)
-    assert instance_api.as_json(observed)["daemon_started"] is None, (
+    observed = instance_api.observe(
+        {"ActiveState": "failed"}, 3, _sources(tmp_path / "proc")
+    )
+    assert report_api.as_json(observed)["daemon_started"] is None, (
         "no process, so no measured start"
     )
     assert observed.problem == "worker not running", "nothing runs"
@@ -359,17 +363,17 @@ def test_the_row_and_json_shape_are_stable(
 ) -> None:
     """Snapshot the wrapped row at the default width and the JSON object."""
     crash = _utc(8, 16, 47)
-    _logs(monkeypatch, tmp_path, _line(crash, CRASH.format("signal")))
+    _logs(tmp_path, _line(crash, CRASH.format("signal")))
     _journal(monkeypatch, crash)
     observed = _observe(_tree(tmp_path, crash + 1))
     monkeypatch.delenv("COLUMNS", raising=False)
     monkeypatch.setattr(os, "get_terminal_size", _no_terminal)
     dashboard_api._print_table(
-        [("Lody instance", instance_api.render(observed))], "now", None
+        [("Lody instance", report_api.render(observed))], "now", None
     )
     table = capsys.readouterr().out
     assert table == snapshot(name="table"), "the row wraps at the default width"
-    assert instance_api.as_json(observed) == snapshot(name="json"), "JSON keys"
+    assert report_api.as_json(observed) == snapshot(name="json"), "JSON keys"
 
 
 def _no_terminal(*_args: object) -> os.terminal_size:
@@ -381,9 +385,9 @@ def test_a_failed_unit_query_does_not_claim_the_worker_stopped(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Without unit properties nothing is known about the worker."""
-    _logs(monkeypatch, tmp_path)
+    _logs(tmp_path)
     _journal(monkeypatch)
-    observed = instance_api.observe({}, 3)
+    observed = instance_api.observe({}, 3, _sources(tmp_path / "proc"))
     assert observed.problem == "worker unknown: the unit could not be queried", (
         "a failed query is not an observed absence"
     )

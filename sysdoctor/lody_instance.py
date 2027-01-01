@@ -1,18 +1,18 @@
-"""Report the Lody daemon and its worker for the ``Lody instance`` row.
+"""Observe the Lody daemon and its worker for the ``Lody instance`` row.
 
 ``observe`` gathers one bounded observation: the daemon's and worker's start
 times from procfs, today's restarts from Lody's logs, and OOM kills from the
-unit's journal and cgroup counter. ``render`` and ``as_json`` present it
-without probing again.
+unit's journal and cgroup counter. The present time and where to read are
+passed in as ``Sources``. ``lody_report`` presents the result.
 """
 
 import dataclasses
-import datetime as dt
 import time
-import typing as typ
 from pathlib import Path
 
+import sysdoctor.activity as activity_api
 import sysdoctor.lody_journal as journal_api
+import sysdoctor.lody_log_lines as lines_api
 import sysdoctor.lody_restart_scan as scan_api
 import sysdoctor.lody_restarts as restarts_api
 import sysdoctor.lody_worker as worker_api
@@ -21,9 +21,20 @@ import sysdoctor.units as unit_api
 
 # How long before midnight a planned restart may have been announced.
 ANNOUNCE_SECONDS = 3600.0
-# Restarts whose times the row lists; the count covers the whole day.
-LISTED_RESTARTS = 3
-STAMP_FORMAT = "%a %Y-%m-%d %H:%M:%S %Z"
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Sources:
+    """The present time, and where one observation reads from.
+
+    ``now`` is read once by the caller. ``proc_root`` holds the process tree,
+    ``logs`` is Lody's log directory and ``journal`` runs one journal command.
+    """
+
+    now: float
+    proc_root: Path = Path("/proc")
+    logs: Path = dataclasses.field(default_factory=scan_api.log_directory)
+    journal: journal_api.JournalReader = activity_api.journal_output
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -33,7 +44,8 @@ class Instance:
     ``worker`` is ``None`` when no worker process was named; ``problem`` then
     says why. ``restarts`` is ``None`` when the logs could not be read, and
     ``is_partial`` marks a scan that may have missed some. ``journal_gap`` says
-    why the OOM journal's evidence is not whole.
+    why the OOM journal's evidence is not whole. ``is_first_worker`` is set when
+    the worker is shown to be the one that the daemon launched.
     """
 
     started_text: str
@@ -44,6 +56,7 @@ class Instance:
     restarts: tuple[restarts_api.Restart, ...] | None = ()
     is_partial: bool = False
     journal_gap: str = ""
+    is_first_worker: bool = False
 
 
 def oom_kills(unit: dict[str, str]) -> int | None:
@@ -78,7 +91,10 @@ def _midnight(now: float) -> float:
 
 
 def _with_restarts(
-    instance: Instance, timeout: float, rose_during: tuple[float, float] | None
+    instance: Instance,
+    timeout: float,
+    rose_during: tuple[float, float] | None,
+    sources: Sources,
 ) -> Instance:
     """Add today's restarts and their causes to an observation.
 
@@ -91,18 +107,27 @@ def _with_restarts(
         The observation, with ``restarts`` set to ``None`` when the logs cannot
         tell.
     """
-    since = _midnight(time.time())
-    logs = scan_api.restart_lines(since - ANNOUNCE_SECONDS)
+    since = _midnight(sources.now)
+    logs = scan_api.restart_lines(since - ANNOUNCE_SECONDS, sources.logs)
     if logs.newest < since:
         return dataclasses.replace(instance, restarts=None)
-    found = restarts_api.parse_restarts(logs.text, since, instance.daemon_started)
-    kills, gap = journal_api.kills(timeout) if found else ([], "")
+    events = lines_api.read_events(logs.text)
+    found = restarts_api.find_restarts(events, since, instance.daemon_started)
+    kills, gap = journal_api.kills(timeout, sources.journal) if found else ([], "")
     evidence = restarts_api.OomEvidence(tuple(kills), rose_during)
+    restarts = tuple(restarts_api.attribute(found, evidence))
+    is_partial = bool(logs.failed or logs.truncated)
     return dataclasses.replace(
         instance,
-        restarts=tuple(restarts_api.attribute(found, evidence)),
-        is_partial=bool(logs.failed or logs.truncated),
+        restarts=restarts,
+        is_partial=is_partial,
         journal_gap=gap,
+        is_first_worker=restarts_api.started_with_daemon(
+            instance.daemon_started,
+            instance.worker_started,
+            None if is_partial else restarts,
+            since,
+        ),
     )
 
 
@@ -162,8 +187,8 @@ def _is_running(state: str | None, pid: str) -> bool:
 def observe(
     unit: dict[str, str],
     timeout: float,
+    sources: Sources,
     rose_during: tuple[float, float] | None = None,
-    proc_root: Path = Path("/proc"),
 ) -> Instance:
     """Gather one observation of the Lody daemon and its worker.
 
@@ -173,11 +198,11 @@ def observe(
         The Lody service properties.
     timeout : float
         Journal probe budget in seconds.
+    sources : Sources
+        The present time, and where to read from.
     rose_during : tuple[float, float] | None
         Start and end of the sample window when the cgroup's ``oom_kill``
         counter rose during it.
-    proc_root : Path
-        Directory holding the process tree, injectable for tests.
 
     Returns
     -------
@@ -186,7 +211,7 @@ def observe(
 
     Examples
     --------
-    ``observe({"ActiveState": "failed"}, 3).problem`` is
+    ``observe({"ActiveState": "failed"}, 3, Sources(time.time())).problem`` is
     ``"worker not running"``.
     """
     started = unit.get("ExecMainStartTimestamp") or ""
@@ -196,152 +221,5 @@ def observe(
         instance = dataclasses.replace(instance, problem=problem)
     pid = unit.get("MainPID", "")
     if _is_running(unit.get("ActiveState"), pid):
-        instance = _with_processes(instance, pid, proc_root)
-    return _with_restarts(instance, timeout, rose_during)
-
-
-def _moment(stamp: float) -> dt.datetime:
-    """Express epoch seconds in local time.
-
-    Returns
-    -------
-    datetime.datetime
-        The aware local time.
-    """
-    return dt.datetime.fromtimestamp(stamp, dt.UTC).astimezone()
-
-
-def _is_the_first(instance: Instance, started: float, daemon: float | None) -> bool:
-    """Report whether this is still the worker that the daemon launched.
-
-    Only a whole scan that covers the daemon's life can show it: one that
-    began before today, or restarts since, leave it unshown.
-
-    Returns
-    -------
-    bool
-        Whether the worker started with the daemon and was not replaced.
-    """
-    if daemon is None or instance.restarts is None:
-        return False
-    if instance.is_partial:
-        return False
-    if started - daemon > restarts_api.LAUNCH_SECONDS or daemon < _midnight(
-        time.time()
-    ):
-        return False
-    return not any(restart.at >= daemon for restart in instance.restarts)
-
-
-def _worker_text(instance: Instance) -> str:
-    """Say when the worker started, or why none is named.
-
-    Returns
-    -------
-    str
-        The worker phrase of the row.
-    """
-    if instance.worker is None:
-        return instance.problem
-    started, daemon = instance.worker_started, instance.daemon_started
-    if started is None:
-        return "worker start time unavailable"
-    if _is_the_first(instance, started, daemon):
-        return "worker started with the daemon"
-    return f"worker started {_moment(started).strftime(STAMP_FORMAT)}"
-
-
-def _restarts_text(instance: Instance) -> str:
-    """Count today's restarts and list the latest ones with their causes.
-
-    Returns
-    -------
-    str
-        A parenthesized note led by a space.
-    """
-    restarts = instance.restarts
-    if restarts is None:
-        return " (restarts today unavailable: Lody logs could not be read)"
-    if not restarts:
-        if instance.is_partial:
-            return " (no restart seen today; Lody logs only partly read)"
-        return " (0 restarts today)"
-    count = f"{'at least ' if instance.is_partial else ''}{len(restarts)}"
-    noun = "restart" if len(restarts) == 1 else "restarts"
-    listed = ", ".join(
-        f"{_moment(restart.at):%H:%M} {restart.cause}"
-        for restart in restarts[-LISTED_RESTARTS:]
-    )
-    gap = f"; OOM journal {instance.journal_gap}" if instance.journal_gap else ""
-    return f" ({count} {noun} today: {listed}{gap})"
-
-
-def render(instance: Instance) -> str:
-    """Render the ``Lody instance`` row.
-
-    Parameters
-    ----------
-    instance : Instance
-        The observation to present.
-
-    Returns
-    -------
-    str
-        The daemon and worker starts, today's restarts and the counter note.
-
-    Examples
-    --------
-    >>> render(Instance("unknown")).split("; ")[:2]
-    ['daemon started unknown', 'worker not running']
-    """
-    return (
-        f"daemon started {instance.started_text}; "
-        f"{_worker_text(instance)}{_restarts_text(instance)}; "
-        "limit events are cumulative for the current cgroup, not rates"
-    )
-
-
-def _iso(stamp: float | None) -> str | None:
-    """Render an optional time for JSON.
-
-    Returns
-    -------
-    str | None
-        Local ISO 8601 with a UTC offset, or ``None``.
-    """
-    return None if stamp is None else _moment(stamp).isoformat(timespec="seconds")
-
-
-def as_json(instance: Instance) -> dict[str, typ.Any]:
-    """Present the observation as the ``lody`` object of ``--json``.
-
-    Parameters
-    ----------
-    instance : Instance
-        The observation to present.
-
-    Returns
-    -------
-    dict[str, typing.Any]
-        ``daemon_started``, ``oom_journal_gap`` and ``worker``; unobserved
-        values are ``None``, so a failed read is never an empty restart list.
-        The gap is ``None`` when the journal's evidence was whole or not needed.
-
-    Examples
-    --------
-    >>> as_json(Instance("unknown"))["worker"]["restarts"]
-    []
-    """
-    restarts = instance.restarts
-    return {
-        "daemon_started": _iso(instance.daemon_started),
-        "oom_journal_gap": instance.journal_gap or None,
-        "worker": {
-            "pid": instance.worker,
-            "started": _iso(instance.worker_started),
-            "restarts": None
-            if restarts is None
-            else [{"at": _iso(item.at), "cause": item.cause} for item in restarts],
-            "restarts_complete": restarts is not None and not instance.is_partial,
-        },
-    }
+        instance = _with_processes(instance, pid, sources.proc_root)
+    return _with_restarts(instance, timeout, rose_during, sources)

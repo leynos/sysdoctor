@@ -7,7 +7,7 @@ streams the whole of it and stops only at its own caps.
 """
 
 import gzip
-from pathlib import Path
+import typing as typ
 
 import pytest
 from test_sysdoctor_lody_instance import (
@@ -25,7 +25,11 @@ from test_sysdoctor_lody_instance import (
 
 import sysdoctor.activity as activity_api
 import sysdoctor.lody_instance as instance_api
+import sysdoctor.lody_report as report_api
 import sysdoctor.lody_restart_scan as scan_api
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
 
 __all__ = ["fixed_clock", "restored_zone"]
 
@@ -47,7 +51,7 @@ def test_a_rise_in_the_cgroup_counter_only_explains_crashes_near_its_window(
     """A kill seen inside the window cannot have caused an earlier crash."""
     window = (NOW - 100, NOW - 97)
     crash = window[0] + offset
-    _logs(monkeypatch, tmp_path, _line(crash, CRASH.format("signal")))
+    _logs(tmp_path, _line(crash, CRASH.format("signal")))
     _journal(monkeypatch)
     observed = _observe(_tree(tmp_path, crash + 1), rose=window)
     assert [item.cause for item in observed.restarts or ()] == [cause], (
@@ -59,9 +63,9 @@ def test_a_failed_journal_probe_is_stated(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Missing kill evidence must not read as proof of another cause."""
-    _logs(monkeypatch, tmp_path, _line(_utc(8, 12, 0), CRASH.format("signal")))
+    _logs(tmp_path, _line(_utc(8, 12, 0), CRASH.format("signal")))
     _journal(monkeypatch, failed=True)
-    row = instance_api.render(_observe(_tree(tmp_path)))
+    row = report_api.render(_observe(_tree(tmp_path)))
     assert "13:00 signal; OOM journal unavailable)" in row, "the gap is named"
 
 
@@ -69,7 +73,7 @@ def _observe_beside_a_corrupt_archive(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *lines: str
 ) -> instance_api.Instance:
     """Observe with one unreadable archive and, given lines, one readable log."""
-    _logs(monkeypatch, tmp_path, *lines)
+    _logs(tmp_path, *lines)
     (tmp_path / ".lody" / "logs" / "2026-12-07.log.gz").write_bytes(b"not gzip")
     if not lines:
         (tmp_path / ".lody" / "logs" / "2026-12-08.log").unlink()
@@ -82,10 +86,10 @@ def test_unreadable_logs_are_not_an_empty_restart_list(
 ) -> None:
     """A failed read leaves restarts unknown in the row and in JSON."""
     observed = _observe_beside_a_corrupt_archive(monkeypatch, tmp_path)
-    assert "restarts today unavailable" in instance_api.render(observed), (
+    assert "restarts today unavailable" in report_api.render(observed), (
         "the failure shows in the row"
     )
-    assert instance_api.as_json(observed)["worker"]["restarts"] is None, (
+    assert report_api.as_json(observed)["worker"]["restarts"] is None, (
         "JSON must not report an empty list"
     )
 
@@ -96,10 +100,10 @@ def test_a_partly_read_log_gives_a_lower_bound(
     """An unreadable archive means restarts may be missing."""
     crash = _line(_utc(8, 12, 0), CRASH.format("1"))
     observed = _observe_beside_a_corrupt_archive(monkeypatch, tmp_path, crash)
-    assert "(at least 1 restart today: " in instance_api.render(observed), (
+    assert "(at least 1 restart today: " in report_api.render(observed), (
         "a partial scan cannot give an exact count"
     )
-    assert instance_api.as_json(observed)["worker"]["restarts_complete"] is False, (
+    assert report_api.as_json(observed)["worker"]["restarts_complete"] is False, (
         "JSON marks the list incomplete"
     )
 
@@ -117,7 +121,6 @@ def _write(monkeypatch: pytest.MonkeyPatch, home: Path, name: str, data: bytes) 
     logs = home / ".lody" / "logs"
     logs.mkdir(parents=True)
     (logs / name).write_bytes(data)
-    monkeypatch.setattr(Path, "home", lambda: home)
     _journal(monkeypatch)
 
 
@@ -131,9 +134,9 @@ def test_an_early_crash_in_a_large_log_is_counted(
         data = gzip.compress(data, compresslevel=1)
     _write(monkeypatch, tmp_path, name, data)
     observed = _observe(_tree(tmp_path))
-    row = instance_api.render(observed)
+    row = report_api.render(observed)
     assert "(1 restart today: 10:00 exit code 134)" in row, row
-    assert instance_api.as_json(observed)["worker"]["restarts_complete"] is True, (
+    assert report_api.as_json(observed)["worker"]["restarts_complete"] is True, (
         "a fully read day is complete"
     )
 
@@ -151,10 +154,10 @@ def test_a_cap_that_is_hit_says_the_logs_were_partly_read(
     _write(monkeypatch, tmp_path, "2026-12-08.log", f"{crash}\n{filler}\n".encode())
     monkeypatch.setattr(scan_api, cap, value)
     observed = _observe(_tree(tmp_path))
-    assert "partly read" in instance_api.render(observed) or "at least " in (
-        instance_api.render(observed)
+    assert "partly read" in report_api.render(observed) or "at least " in (
+        report_api.render(observed)
     ), "the row must not claim a full count"
-    assert instance_api.as_json(observed)["worker"]["restarts_complete"] is False, (
+    assert report_api.as_json(observed)["worker"]["restarts_complete"] is False, (
         "JSON marks the list incomplete"
     )
 
@@ -167,5 +170,5 @@ def test_nul_runs_and_long_lines_do_not_hide_a_crash(
     data = b"y" * (3 * scan_api.LINE_CAP) + b"\n"
     data += b"\0" * (2 * scan_api.LINE_CAP) + crash.encode()
     _write(monkeypatch, tmp_path, "2026-12-08.log", data)
-    row = instance_api.render(_observe(_tree(tmp_path)))
+    row = report_api.render(_observe(_tree(tmp_path)))
     assert "(1 restart today: 10:00 exit code 1)" in row, row

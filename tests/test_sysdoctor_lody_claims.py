@@ -5,18 +5,23 @@ worker, whether it ran as long as the daemon, why it restarted, and whether
 the two outputs agree.
 """
 
+import time
 import typing as typ
 
 import pytest
 from test_sysdoctor_lody_instance import (
     CRASH,
+    DAEMON_START,
     HEAP,
+    NOW,
     STARTED,
     UNIT,
     _journal,
     _line,
     _logs,
     _observe,
+    _record,
+    _reloaded,
     _tree,
     _utc,
     fixed_clock,
@@ -24,10 +29,13 @@ from test_sysdoctor_lody_instance import (
 )
 from test_sysdoctor_lody_runner import RUNNER_ARGV, RUNNER_PID, _process
 
+import sysdoctor.command as command_api
 import sysdoctor.lody_instance as instance_api
+import sysdoctor.lody_report as report_api
 import sysdoctor.lody_worker as worker_api
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
 __all__ = ["fixed_clock", "restored_zone"]
@@ -83,7 +91,7 @@ def _today(
 ) -> instance_api.Instance:
     """Observe a daemon that started this morning."""
     unit = UNIT | {"ActiveState": state, "ExecMainStartTimestamp": TODAY_TEXT}
-    return instance_api.observe(unit, 3, None, _tree(tmp_path, worker_start))
+    return _observe(_tree(tmp_path, worker_start), unit=unit)
 
 
 @pytest.mark.parametrize(
@@ -104,9 +112,9 @@ def test_only_an_unrestarted_worker_is_said_to_start_with_the_daemon(
     phrase: str,
 ) -> None:
     """A worker replaced in the first minute is not the one the daemon launched."""
-    _logs(monkeypatch, tmp_path, *lines)
+    _logs(tmp_path, *lines)
     _journal(monkeypatch)
-    row = instance_api.render(_today(tmp_path, TODAY + 21))
+    row = report_api.render(_today(tmp_path, TODAY + 21))
     assert f"; {phrase} (" in row, row
 
 
@@ -114,11 +122,11 @@ def test_unread_logs_cannot_show_that_the_worker_never_restarted(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Without the logs the start time is all that can be said."""
-    _logs(monkeypatch, tmp_path)
+    _logs(tmp_path)
     (tmp_path / ".lody" / "logs" / "2026-12-08.log").write_bytes(b"")
     (tmp_path / ".lody" / "logs" / "2026-12-07.log.gz").write_bytes(b"not gzip")
     _journal(monkeypatch)
-    row = instance_api.render(_today(tmp_path, TODAY + 1))
+    row = report_api.render(_today(tmp_path, TODAY + 1))
     assert "worker started with the daemon" not in row, row
 
 
@@ -126,9 +134,9 @@ def test_a_complete_scan_without_restarts_says_none(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Silence would look the same as not having looked."""
-    _logs(monkeypatch, tmp_path, _line(TODAY, STARTED))
+    _logs(tmp_path, _line(TODAY, STARTED))
     _journal(monkeypatch)
-    row = instance_api.render(_today(tmp_path, TODAY + 1))
+    row = report_api.render(_today(tmp_path, TODAY + 1))
     assert "(0 restarts today)" in row, row
 
 
@@ -138,9 +146,9 @@ def test_a_kill_during_a_heap_restart_is_named(
     """The announcement does not explain away a kill before the exit."""
     crash = _utc(8, 12, 0)
     lines = (_line(crash - 30, HEAP), _line(crash, CRASH.format("signal")))
-    _logs(monkeypatch, tmp_path, *lines)
+    _logs(tmp_path, *lines)
     _journal(monkeypatch, crash - 2)
-    row = instance_api.render(_observe(_tree(tmp_path, crash + 1)))
+    row = report_api.render(_observe(_tree(tmp_path, crash + 1)))
     assert "13:00 OOM kill during heap restart)" in row, row
 
 
@@ -149,13 +157,13 @@ def test_the_row_and_json_give_the_same_daemon_start(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, state: str
 ) -> None:
     """Both read the unit's own start, whether or not a process still runs."""
-    _logs(monkeypatch, tmp_path)
+    _logs(tmp_path)
     _journal(monkeypatch)
     observed = _today(tmp_path, TODAY + 1, state)
-    assert instance_api.render(observed).startswith(f"daemon started {TODAY_TEXT}; "), (
+    assert report_api.render(observed).startswith(f"daemon started {TODAY_TEXT}; "), (
         "the row"
     )
-    assert instance_api.as_json(observed)["daemon_started"] == (
+    assert report_api.as_json(observed)["daemon_started"] == (
         "2026-12-08T10:00:00+01:00"
     ), "the same moment"
 
@@ -170,7 +178,45 @@ def test_json_names_the_oom_journal_gap(
 ) -> None:
     """A consumer must be able to tell missing evidence from none."""
     failed, gap = journal
-    _logs(monkeypatch, tmp_path, _line(_utc(8, 12, 0), CRASH.format("signal")))
+    _logs(tmp_path, _line(_utc(8, 12, 0), CRASH.format("signal")))
     _journal(monkeypatch, failed=failed)
     observed = _observe(_tree(tmp_path))
-    assert instance_api.as_json(observed)["oom_journal_gap"] == gap, "the gap"
+    assert report_api.as_json(observed)["oom_journal_gap"] == gap, "the gap"
+
+
+def test_an_observation_reads_only_what_it_is_given(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The injected journal reader is the only command, and ``now`` the clock."""
+    crash = _utc(8, 12, 0)
+    _logs(tmp_path, _line(crash, CRASH.format("signal")))
+    asked: list[list[str]] = []
+
+    def read_journal(argv: list[str], _timeout: float) -> str:
+        """Record the read and return the kill."""
+        asked.append(argv)
+        return "\n".join((_reloaded(DAEMON_START), _record(crash - 2)))
+
+    def refuse(*_args: object) -> typ.NoReturn:
+        """Fail on a command or a clock reading."""
+        msg = "not injected"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(command_api, "run_probe", refuse)
+    monkeypatch.setattr(instance_api, "time", _LocalTimeOnly(refuse))
+    sources = instance_api.Sources(
+        NOW, _tree(tmp_path), tmp_path / ".lody" / "logs", read_journal
+    )
+    observed = instance_api.observe(UNIT, 3, sources)
+    assert [item.cause for item in observed.restarts or ()] == ["OOM kill"], "read"
+    assert asked == [command_api.LODY_OOM_JOURNAL], "one read, through the reader"
+
+
+class _LocalTimeOnly:
+    """The ``time`` module without its readings of the present."""
+
+    def __init__(self, refuse: cabc.Callable[..., typ.NoReturn]) -> None:
+        """Refuse the present and pass local time through."""
+        self.time = refuse
+        self.localtime, self.mktime = time.localtime, time.mktime
+        self.strptime, self.tzname = time.strptime, time.tzname

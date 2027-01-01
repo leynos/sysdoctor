@@ -1,0 +1,189 @@
+"""Run the Lody instance scenarios through the ``sysdoctor`` command.
+
+The logs and the process tree are fixtures. Only what reaches the host is
+stubbed: the service manager and journal commands, the clock's one reading, and
+the rows that sample this machine.
+"""
+
+import datetime as dt
+import json
+import sys
+import types
+from pathlib import Path  # ruff: ignore[typing-only-standard-library-import] - pytest-bdd resolves step annotations at run time.
+
+import pytest
+from pytest_bdd import given, parsers, scenarios, then, when
+from test_sysdoctor_lody_instance import (
+    CRASH,
+    NOW,
+    STARTED,
+    _line,
+    _logs,
+    _record,
+    _reloaded,
+    _tree,
+    _utc,
+    fixed_clock,
+    restored_zone,
+)
+from test_sysdoctor_lody_runner import RUNNER_PID, WORKER_PID
+
+import sysdoctor.command as command_api
+import sysdoctor.dashboard as dashboard_api
+import sysdoctor.procfs as procfs_api
+import sysdoctor.rows as rows_api
+
+__all__ = ["fixed_clock", "restored_zone"]
+
+pytestmark = pytest.mark.usefixtures(fixed_clock.__name__)
+
+scenarios("features/lody_instance.feature")
+
+DAEMON_TEXT = "Tue 2026-12-08 10:00:00 CET"
+DAEMON_STARTED = _utc(8, 9, 0)
+CRASHED_AT = _utc(8, 12, 0)
+UNIT_SHOWN = "\n".join((
+    "Id=lody-daemon.service",
+    "ActiveState=active",
+    f"MainPID={RUNNER_PID}",
+    f"ExecMainStartTimestamp={DAEMON_TEXT}",
+))
+
+
+@pytest.fixture
+def host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> types.SimpleNamespace:
+    """Stand in for the host: a home, a process tree and a journal."""
+    journal: list[str] = []
+
+    def probe(argv: list[str], _timeout: float) -> tuple[int, str, bool]:
+        """Answer the unit query and the journal read; refuse everything else."""
+        if argv[:3] == ["systemctl", "--user", "show"]:
+            return 0, UNIT_SHOWN, False
+        if argv == command_api.LODY_OOM_JOURNAL:
+            return 0, "\n".join(journal), False
+        return 1, "", True
+
+    real_read = procfs_api.read
+
+    def read(path: Path) -> str:
+        """Read the fixtures, and nothing of this host's."""
+        return real_read(path) if path.is_relative_to(tmp_path) else ""
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(command_api, "run_probe", probe)
+    monkeypatch.setattr(procfs_api, "read", read)
+    monkeypatch.setattr(dashboard_api, "time", types.SimpleNamespace(time=lambda: NOW))
+    stubs = (
+        (dashboard_api.cargo_api, "cargo_cache_snapshot", {}),
+        (dashboard_api.buildlimits_api, "buildlimits_snapshot", {"assessments": {}}),
+        (dashboard_api.mold_api, "mold_sample", "not sampled"),
+        (rows_api.lody_api, "lody_memory", "not read"),
+        (rows_api.agents_api, "agent_rows", []),
+        (rows_api.companions_api, "cargo_locks", "not read"),
+        (rows_api, "disk_rows", []),
+    )
+    for module, name, answer in stubs:
+        monkeypatch.setattr(module, name, lambda *_args, _answer=answer: _answer)
+    return types.SimpleNamespace(home=tmp_path, journal=journal, proc=None)
+
+
+@given("the daemon started this morning and its runner has a worker")
+def running_daemon(host: types.SimpleNamespace) -> None:
+    """Build the runner and a worker started just after the crash."""
+    host.proc = _tree(host.home, CRASHED_AT + 1)
+
+
+@given("today's log records a crash that the journal shows was an OOM kill")
+def crash_and_kill(host: types.SimpleNamespace) -> None:
+    """Log the launch and the crash, and journal the kill before it."""
+    _logs(
+        host.home,
+        _line(DAEMON_STARTED + 1, STARTED),
+        _line(CRASHED_AT, CRASH.format("signal")),
+    )
+    host.journal.extend((_reloaded(DAEMON_STARTED), _record(CRASHED_AT - 2)))
+
+
+@given("there is no log for today")
+def no_log(host: types.SimpleNamespace) -> None:
+    """Leave the log directory empty."""
+    (host.home / ".lody" / "logs").mkdir(parents=True)
+
+
+def _command(
+    host: types.SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *options: str,
+) -> str:
+    """Run ``sysdoctor`` wide enough that no row wraps."""
+    argv = ["sysdoctor", "--sample", "0.05", "--width", "500", *options]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert dashboard_api.main(host.proc) == 0, "the command succeeds"
+    return capsys.readouterr().out
+
+
+@when("the dashboard command prints its table", target_fixture="row")
+def print_table(
+    host: types.SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> str:
+    """Pick the instance row out of the printed table."""
+    table = _command(host, monkeypatch, capsys)
+    (row,) = (line for line in table.splitlines() if line.startswith("Lody instance"))
+    return row
+
+
+@when("the dashboard command prints JSON", target_fixture="lody")
+def print_json(
+    host: types.SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> dict:
+    """Take the ``lody`` object of the JSON output."""
+    return json.loads(_command(host, monkeypatch, capsys, "--json"))["lody"]
+
+
+@then("the instance row gives the daemon's start and the replacement's")
+def row_starts(row: str) -> None:
+    """Check that the unit's start leads, then the running worker's."""
+    assert f"daemon started {DAEMON_TEXT}; " in row, row
+    assert "; worker started Tue 2026-12-08 13:00:01 CET " in row, row
+
+
+@then(parsers.parse("the instance row counts 1 restart today at {clock} for {cause}"))
+def row_counts(row: str, clock: str, cause: str) -> None:
+    """Check the count and the cause on the row."""
+    assert f"(1 restart today: {clock} {cause.removeprefix('an ')})" in row, row
+
+
+@then("the instance row says the restarts today are unavailable")
+def row_unavailable(row: str) -> None:
+    """No log is not the same as no restart."""
+    assert "restarts today unavailable" in row, row
+
+
+@then("the lody object gives the daemon's start and the worker")
+def json_starts(lody: dict) -> None:
+    """Check the times, local with their offset."""
+    started = dt.datetime.fromisoformat(lody["daemon_started"]).timestamp()
+    assert started == DAEMON_STARTED, lody
+    assert lody["worker"]["pid"] == int(WORKER_PID), lody
+    assert lody["oom_journal_gap"] is None, lody
+
+
+@then(parsers.parse("it lists 1 complete restart at {clock} for {cause}"))
+def json_lists(lody: dict, clock: str, cause: str) -> None:
+    """Check that the list carries the row's restart."""
+    assert lody["worker"]["restarts"] == [
+        {"at": f"2026-12-08T{clock}:00+01:00", "cause": cause.removeprefix("an ")}
+    ], lody
+    assert lody["worker"]["restarts_complete"] is True, lody
+
+
+@then("the lody object gives null restarts and does not call them complete")
+def json_unavailable(lody: dict) -> None:
+    """Keep a missing log from reading as an empty list."""
+    assert lody["worker"]["restarts"] is None, lody
+    assert lody["worker"]["restarts_complete"] is False, lody

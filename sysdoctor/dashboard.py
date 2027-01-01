@@ -32,6 +32,7 @@ import sysdoctor.cargo_snapshot as cargo_api
 import sysdoctor.command as command_api
 import sysdoctor.host as host_api
 import sysdoctor.lody_instance as instance_api
+import sysdoctor.lody_report as report_api
 import sysdoctor.mold as mold_api
 import sysdoctor.procfs as procfs_api
 import sysdoctor.rows as rows_api
@@ -41,10 +42,14 @@ MAX_SAMPLE_SECONDS = 10.0
 MAX_PROBE_TIMEOUT_SECONDS = 30.0
 MAX_LOG_WINDOW_MINUTES = 60.0
 MIN_TABLE_WIDTH = 40
+PROC_ROOT = Path("/proc")
 
 
 def _lody_instance(
-    unit: dict[str, str], timeout: float, window: tuple[float, int | None]
+    unit: dict[str, str],
+    timeout: float,
+    window: tuple[float, int | None],
+    proc_root: Path,
 ) -> instance_api.Instance:
     """Observe the Lody instance, noting an OOM kill during the sample window.
 
@@ -56,13 +61,16 @@ def _lody_instance(
     since, before = window
     after = instance_api.oom_kills(unit)
     rose = before is not None and after is not None and after > before
-    return instance_api.observe(unit, timeout, (since, time.time()) if rose else None)
+    now = time.time()
+    sources = instance_api.Sources(now, proc_root)
+    return instance_api.observe(unit, timeout, sources, (since, now) if rose else None)
 
 
 def dashboard(
     args: argparse.Namespace,
     cargo_cache: dict,
     buildlimits: dict,
+    proc_root: Path = PROC_ROOT,
 ) -> tuple[list[tuple[str, str]], dict]:
     """Gather one bounded snapshot, sampling CPU, swap and mold over one window.
 
@@ -74,6 +82,8 @@ def dashboard(
         Validated Cargo cache lock snapshot.
     buildlimits : dict
         Validated buildlimits snapshot.
+    proc_root : Path
+        Process tree in which the Lody worker is found, injectable for tests.
 
     Returns
     -------
@@ -94,7 +104,7 @@ def dashboard(
         cargo_cache,
         buildlimits,
         mold,
-        _lody_instance(lody_unit, args.timeout, window),
+        _lody_instance(lody_unit, args.timeout, window, proc_root),
     )
     rows = [
         rows_api.memory_row(memory),
@@ -106,7 +116,7 @@ def dashboard(
         *rows_api.disk_rows(),
         *rows_api.pressure_rows(),
     ]
-    return rows, instance_api.as_json(inputs.lody)
+    return rows, report_api.as_json(inputs.lody)
 
 
 def _dashboard_parser() -> argparse.ArgumentParser:
@@ -214,8 +224,13 @@ def _print_table(
             print("─" * label_width + "   " + "─" * assessment_width)
 
 
-def main() -> int:
+def main(proc_root: Path = PROC_ROOT) -> int:
     """Render a watch-friendly table or machine-readable snapshot.
+
+    Parameters
+    ----------
+    proc_root : Path
+        Process tree in which the Lody worker is found, injectable for tests.
 
     Returns
     -------
@@ -225,7 +240,7 @@ def main() -> int:
     args = _arguments()
     cargo_cache = cargo_api.cargo_cache_snapshot(args.timeout)
     buildlimits = buildlimits_api.buildlimits_snapshot(args.timeout)
-    rows, lody = dashboard(args, cargo_cache, buildlimits)
+    rows, lody = dashboard(args, cargo_cache, buildlimits, proc_root)
     timestamp = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     if args.json:
         print(

@@ -24,7 +24,8 @@ from test_sysdoctor_lody_instance import (
     restored_zone,
 )
 
-import sysdoctor.lody_instance as instance_api
+import sysdoctor.lody_log_lines as lines_api
+import sysdoctor.lody_report as report_api
 import sysdoctor.lody_restarts as restarts_api
 
 if typ.TYPE_CHECKING:
@@ -69,7 +70,8 @@ def _causes(*messages: str, launched: float | None = None) -> list[str]:
     text = "\n".join(
         _line(noon + 10 * number, message) for number, message in enumerate(messages)
     )
-    return [item.cause for item in restarts_api.parse_restarts(text, 0.0, launched)]
+    events = lines_api.read_events(text)
+    return [item.cause for item in restarts_api.find_restarts(events, 0.0, launched)]
 
 
 @pytest.mark.parametrize(
@@ -147,14 +149,13 @@ def test_a_replaced_worker_did_not_start_with_the_daemon(
     morning = _utc(8, 9, 0)
     lines = (LAUNCHED, WORKER, WORKER)
     _logs(
-        monkeypatch,
         tmp_path,
         *(_line(morning + number, text) for number, text in enumerate(lines)),
     )
     _journal(monkeypatch)
     unit = UNIT | {"ExecMainStartTimestamp": TODAY}
     proc = _tree(tmp_path, morning + 2)
-    row = instance_api.render(instance_api.observe(unit, 3, None, proc))
+    row = report_api.render(_observe(proc, unit=unit))
     assert "worker started with the daemon" not in row, row
     assert "(1 restart today: 10:00 unknown)" in row, row
 
@@ -173,7 +174,7 @@ def test_no_log_for_today_leaves_the_restarts_unavailable(
 ) -> None:
     """Without a log for today there is nothing to count from."""
     started, directory, phrase = case
-    _logs(monkeypatch, tmp_path)
+    _logs(tmp_path)
     log = tmp_path / ".lody" / "logs" / "2026-12-08.log"
     if directory == "yesterdays":
         # Written a minute before midnight: read for announcements only.
@@ -184,10 +185,10 @@ def test_no_log_for_today_leaves_the_restarts_unavailable(
         shutil.rmtree(tmp_path / ".lody")
     _journal(monkeypatch)
     unit = UNIT | {"ExecMainStartTimestamp": started}
-    observed = instance_api.observe(unit, 3, None, _tree(tmp_path))
-    row = instance_api.render(observed)
+    observed = _observe(_tree(tmp_path), unit=unit)
+    row = report_api.render(observed)
     assert f"restarts today {phrase}" in row, row
-    worker = instance_api.as_json(observed)["worker"]
+    worker = report_api.as_json(observed)["worker"]
     assert worker["restarts"] is None, "JSON has no list either"
     assert worker["restarts_complete"] is False, "and does not call it complete"
 
@@ -197,12 +198,10 @@ def test_a_directly_launched_first_worker_is_not_a_restart(
 ) -> None:
     """With no supervisor line, the unit's start still marks the launch."""
     morning = _utc(8, 9, 0)
-    _logs(monkeypatch, tmp_path, _line(morning + 1, WORKER))
+    _logs(tmp_path, _line(morning + 1, WORKER))
     _journal(monkeypatch)
     unit = UNIT | {"ExecMainStartTimestamp": TODAY}
-    row = instance_api.render(
-        instance_api.observe(unit, 3, None, _tree(tmp_path, morning + 1))
-    )
+    row = report_api.render(_observe(_tree(tmp_path, morning + 1), unit=unit))
     assert "worker started with the daemon (0 restarts today)" in row, row
 
 
@@ -213,9 +212,9 @@ def _restarts_after(
     *kills: float,
 ) -> str:
     """Render the row for these dated lines and journalled kills."""
-    _logs(monkeypatch, tmp_path, *itertools.starmap(_line, lines))
+    _logs(tmp_path, *itertools.starmap(_line, lines))
     _journal(monkeypatch, *kills)
-    return instance_api.render(_observe(_tree(tmp_path)))
+    return report_api.render(_observe(_tree(tmp_path)))
 
 
 def test_a_crash_after_a_remote_restart_is_its_own_restart(

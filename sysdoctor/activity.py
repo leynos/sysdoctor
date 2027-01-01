@@ -119,13 +119,15 @@ class LogScan:
     unreadable: int = 0
 
 
-def scan_logs(cutoff: float) -> LogScan:
+def scan_logs(cutoff: float, directory: Path | None = None) -> LogScan:
     """List retained Lody logs modified inside the window, counting failures.
 
     Parameters
     ----------
     cutoff : float
         Oldest modification time, as epoch seconds.
+    directory : Path | None
+        The directory to list, or ``None`` for ``~/.lody/logs``.
 
     Returns
     -------
@@ -135,7 +137,7 @@ def scan_logs(cutoff: float) -> LogScan:
     """
     paths = []
     unreadable = 0
-    for path in (Path.home() / ".lody/logs").glob("*.log*"):
+    for path in (directory or Path.home() / ".lody/logs").glob("*.log*"):
         try:
             recent = path.stat().st_mtime >= cutoff
         except OSError:

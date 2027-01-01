@@ -1,0 +1,142 @@
+"""Present one Lody observation as the ``Lody instance`` row and JSON.
+
+Both are functions of the ``Instance`` alone: they probe nothing and read no
+clock, and express its times in the local zone.
+"""
+
+import datetime as dt
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import sysdoctor.lody_instance as instance_api
+
+# Restarts whose times the row lists; the count covers the whole day.
+LISTED_RESTARTS = 3
+STAMP_FORMAT = "%a %Y-%m-%d %H:%M:%S %Z"
+
+
+def _moment(stamp: float) -> dt.datetime:
+    """Express epoch seconds in local time.
+
+    Returns
+    -------
+    datetime.datetime
+        The aware local time.
+    """
+    return dt.datetime.fromtimestamp(stamp, dt.UTC).astimezone()
+
+
+def _worker_text(instance: instance_api.Instance) -> str:
+    """Say when the worker started, or why none is named.
+
+    Returns
+    -------
+    str
+        The worker phrase of the row.
+    """
+    if instance.worker is None:
+        return instance.problem
+    started = instance.worker_started
+    if started is None:
+        return "worker start time unavailable"
+    if instance.is_first_worker:
+        return "worker started with the daemon"
+    return f"worker started {_moment(started).strftime(STAMP_FORMAT)}"
+
+
+def _restarts_text(instance: instance_api.Instance) -> str:
+    """Count today's restarts and list the latest ones with their causes.
+
+    Returns
+    -------
+    str
+        A parenthesized note led by a space.
+    """
+    restarts = instance.restarts
+    if restarts is None:
+        return " (restarts today unavailable: Lody logs could not be read)"
+    if not restarts:
+        if instance.is_partial:
+            return " (no restart seen today; Lody logs only partly read)"
+        return " (0 restarts today)"
+    count = f"{'at least ' if instance.is_partial else ''}{len(restarts)}"
+    noun = "restart" if len(restarts) == 1 else "restarts"
+    listed = ", ".join(
+        f"{_moment(restart.at):%H:%M} {restart.cause}"
+        for restart in restarts[-LISTED_RESTARTS:]
+    )
+    gap = f"; OOM journal {instance.journal_gap}" if instance.journal_gap else ""
+    return f" ({count} {noun} today: {listed}{gap})"
+
+
+def render(instance: instance_api.Instance) -> str:
+    """Render the ``Lody instance`` row.
+
+    Parameters
+    ----------
+    instance : sysdoctor.lody_instance.Instance
+        The observation to present.
+
+    Returns
+    -------
+    str
+        The daemon and worker starts, today's restarts and the counter note.
+
+    Examples
+    --------
+    >>> from sysdoctor.lody_instance import Instance
+    >>> render(Instance("unknown")).split("; ")[:2]
+    ['daemon started unknown', 'worker not running']
+    """
+    return (
+        f"daemon started {instance.started_text}; "
+        f"{_worker_text(instance)}{_restarts_text(instance)}; "
+        "limit events are cumulative for the current cgroup, not rates"
+    )
+
+
+def _iso(stamp: float | None) -> str | None:
+    """Render an optional time for JSON.
+
+    Returns
+    -------
+    str | None
+        Local ISO 8601 with a UTC offset, or ``None``.
+    """
+    return None if stamp is None else _moment(stamp).isoformat(timespec="seconds")
+
+
+def as_json(instance: instance_api.Instance) -> dict[str, typ.Any]:
+    """Present the observation as the ``lody`` object of ``--json``.
+
+    Parameters
+    ----------
+    instance : sysdoctor.lody_instance.Instance
+        The observation to present.
+
+    Returns
+    -------
+    dict[str, typing.Any]
+        ``daemon_started``, ``oom_journal_gap`` and ``worker``; unobserved
+        values are ``None``, so a failed read is never an empty restart list.
+        The gap is ``None`` when the journal's evidence was whole or not needed.
+
+    Examples
+    --------
+    >>> from sysdoctor.lody_instance import Instance
+    >>> as_json(Instance("unknown"))["worker"]["restarts"]
+    []
+    """
+    restarts = instance.restarts
+    return {
+        "daemon_started": _iso(instance.daemon_started),
+        "oom_journal_gap": instance.journal_gap or None,
+        "worker": {
+            "pid": instance.worker,
+            "started": _iso(instance.worker_started),
+            "restarts": None
+            if restarts is None
+            else [{"at": _iso(item.at), "cause": item.cause} for item in restarts],
+            "restarts_complete": restarts is not None and not instance.is_partial,
+        },
+    }

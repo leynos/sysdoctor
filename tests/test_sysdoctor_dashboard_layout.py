@@ -3,6 +3,7 @@
 import argparse
 import collections
 import os
+import types
 import typing as typ
 
 import pytest
@@ -111,7 +112,7 @@ def _stub_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rows_api, "pressure_text", lambda: "pressure")
     monkeypatch.setattr(dashboard_api, "_lody_instance", lambda *_args: _INSTANCE)
     monkeypatch.setattr(
-        dashboard_api.instance_api, "as_json", lambda _seen: {"daemon_started": None}
+        dashboard_api.report_api, "as_json", lambda _seen: {"daemon_started": None}
     )
 
 
@@ -194,6 +195,7 @@ def test_the_oom_window_runs_from_the_first_counter_read_to_the_second(
     def observe(
         _unit: dict[str, str],
         _timeout: float,
+        _sources: instance_api.Sources,
         rose_during: tuple[float, float] | None,
     ) -> instance_api.Instance:
         """Record the window the dashboard passes on."""
@@ -203,7 +205,9 @@ def test_the_oom_window_runs_from_the_first_counter_read_to_the_second(
     monkeypatch.setattr(dashboard_api.instance_api, "oom_kills", read_counter)
     monkeypatch.setattr(dashboard_api.instance_api, "observe", observe)
     monkeypatch.setattr(dashboard_api.mold_api, "mold_sample", sample)
-    monkeypatch.setattr(dashboard_api.time, "time", lambda: clock[0])
+    # The dashboard's own clock, not the ``time`` module that others share.
+    fixed = types.SimpleNamespace(time=lambda: clock[0])
+    monkeypatch.setattr(dashboard_api, "time", fixed)
     args = argparse.Namespace(sample=0.05, timeout=1.0, log_window=5.0)
     dashboard_api.dashboard(args, {}, {"assessments": {}})
     assert seen == [window], "the window brackets the dashboard's sample"

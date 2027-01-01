@@ -21,6 +21,7 @@ import sysdoctor.companions as companions_api
 import sysdoctor.host as host_api
 import sysdoctor.lody as lody_api
 import sysdoctor.lody_instance as instance_api
+import sysdoctor.lody_report as report_api
 import sysdoctor.procfs as procfs_api
 import sysdoctor.units as unit_api
 
@@ -183,7 +184,7 @@ def lody_rows(inputs: DashboardInputs) -> list[tuple[str, str]]:
         ("Lody", unit_api.service_row(unit)),
         ("Lody memory", lody_api.lody_memory(unit, inputs.args.timeout)),
         ("Lody log signals", activity_api.log_activity(inputs.args.log_window)),
-        ("Lody instance", instance_api.render(inputs.lody)),
+        ("Lody instance", report_api.render(inputs.lody)),
     ]
 
 
