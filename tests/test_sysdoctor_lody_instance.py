@@ -112,6 +112,7 @@ def _journal(
     monkeypatch: pytest.MonkeyPatch,
     *kills: float,
     records: tuple[str, ...] = (),
+    boot: tuple[str, ...] | None = (),
     failed: bool = False,
 ) -> list[list[str]]:
     """Script the OOM journal probe and record the commands issued."""
@@ -124,9 +125,12 @@ def _journal(
     def probe(argv: list[str], _timeout: float) -> tuple[int, str, bool]:
         """Return the scripted records, or a failure."""
         calls.append(argv)
-        if failed:
+        reply = output
+        if "--boot" in argv:
+            reply = None if boot is None else "\n".join(boot)
+        if failed or reply is None:
             return 2, "", True
-        return (0, output, False) if output else (1, "", False)
+        return (0, reply, False) if reply else (1, "", False)
 
     monkeypatch.setattr(command_api, "run_probe", probe)
     return calls

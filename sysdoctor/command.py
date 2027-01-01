@@ -9,6 +9,8 @@ of starting a process.
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed read-only systemd, journal and companion probes behind an exact argument allowlist.
 import sys
 
+from sysdoctor.command_journals import LODY_OOM_JOURNAL, LODY_RELOAD_CHECK
+
 CODEGRAPH_UNIT = "codegraph-engine.service"
 UNITS = (
     "lody-daemon.service",
@@ -66,31 +68,6 @@ LODY_JOURNAL_TAIL = [
     "-o",
     "json",
     "--output-fields=MESSAGE",
-]
-# Records of one OOM read; a full result may have dropped older ones.
-LODY_OOM_RECORDS = 2000
-# Indexed fields only: "--grep" reads every message the manager wrote, which
-# outlasts a probe on a large journal. The ID is systemd's
-# SD_MESSAGE_UNIT_OUT_OF_MEMORY. "Reloading finished" has none, so it is found
-# by the function that logs it, an internal name: if a systemd release renames
-# it, reload lines go missing and repeated notices are read as kills.
-LODY_OOM_JOURNAL = [
-    "journalctl",
-    "--user",
-    # Restarts are counted from local midnight; a kill just before it can
-    # still explain the first of them.
-    "--since",
-    "yesterday",
-    "MESSAGE_ID=fe6faa94e7774663a0da52717891d8ef",
-    "+",
-    "_COMM=systemd",
-    "CODE_FUNC=invoke_main_loop",
-    "--no-pager",
-    "-n",
-    str(LODY_OOM_RECORDS),
-    "-o",
-    "json",
-    "--output-fields=MESSAGE,USER_UNIT",
 ]
 CLEANUP_JOURNAL = [
     "journalctl",
@@ -294,7 +271,7 @@ def _is_owner_journal(argv: list[str]) -> bool:
     rest = argv[2:]
     if rest[:1] == [LODY_JOURNAL_MARKER]:
         return _is_lody_journal(rest[1:])
-    return argv in (CLEANUP_JOURNAL, LODY_OOM_JOURNAL)
+    return argv in (CLEANUP_JOURNAL, LODY_OOM_JOURNAL, LODY_RELOAD_CHECK)
 
 
 def _is_lody_journal(rest: list[str]) -> bool:

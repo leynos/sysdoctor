@@ -25,6 +25,7 @@ from test_sysdoctor_lody_instance import (
 )
 
 import sysdoctor.command as command_api
+import sysdoctor.command_journals as journals_api
 import sysdoctor.lody_instance as instance_api
 import sysdoctor.lody_restarts as restarts_api
 
@@ -102,31 +103,60 @@ def test_the_start_of_a_reload_does_not_discredit_a_notice(
 
 
 @pytest.mark.parametrize(
-    ("before", "cause"),
+    ("journal", "expected"),
     [
-        pytest.param((3,), "OOM kill)", id="one-notice-reads-as-a-kill"),
+        pytest.param(((3,), ()), ("OOM kill)", False), id="one-notice-is-a-kill"),
         pytest.param(
-            (60, 3),
-            "signal; OOM journal cannot tell: no reload record)",
-            id="repeated-notices-are-uncertain",
+            ((60, 3), ("Reloading...",)),
+            ("OOM kill)", True),
+            id="two-and-boot-has-lines",
+        ),
+        pytest.param(
+            ((60, 3), ()),
+            ("signal; OOM journal cannot tell: no reload record)", True),
+            id="two-and-boot-has-none",
+        ),
+        pytest.param(
+            ((60, 3), None),
+            ("signal; OOM journal cannot tell: reload check failed)", True),
+            id="two-and-the-check-fails",
         ),
     ],
 )
-def test_notices_without_any_reload_record(
+def test_notices_without_a_reload_record_since_yesterday(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    before: tuple[int, ...],
-    cause: str,
+    journal: tuple[tuple[int, ...], tuple[str, ...] | None],
+    expected: tuple[str, bool],
 ) -> None:
-    """A quiet day has no reload; only a repeat could be a reload's doing.
+    """A day without a reload is normal; only repeats need a second look.
 
-    No line from the reload function may also mean that it was renamed, so
-    repeated notices name no kill and rule none out.
+    Any line from the reload function since boot shows that its name still
+    matches, so the notices are kills. With none, the function may have been
+    renamed and the notices may be repeats.
     """
+    (before, boot), (cause, checked) = journal, expected
     crash = _utc(8, 12, 0)
-    records = tuple(_record(crash - seconds) for seconds in before)
-    row = _row(monkeypatch, tmp_path, crash, *records)
+    _logs(monkeypatch, tmp_path, _line(crash, CRASH.format("signal")))
+    calls = _journal(
+        monkeypatch,
+        records=tuple(_record(crash - seconds) for seconds in before),
+        boot=None if boot is None else tuple(_record(crash, text) for text in boot),
+    )
+    row = instance_api.render(_observe(_tree(tmp_path, crash + 1)))
     assert f"13:00 {cause}" in row, row
+    assert (command_api.LODY_RELOAD_CHECK in calls) is checked, (
+        "the second read happens only for repeated notices"
+    )
+
+
+def test_the_reload_check_reads_one_indexed_line_of_this_boot() -> None:
+    """Keep the second read as cheap as the first."""
+    options = set(command_api.LODY_RELOAD_CHECK)
+    assert {"--boot", "CODE_FUNC=invoke_main_loop", "-n", "1"} <= options, (
+        "the newest line from the reload function since boot"
+    )
+    assert {"--grep", "-u", "--since"}.isdisjoint(options), "no text scan"
 
 
 def test_another_units_notice_is_not_this_units_kill(
@@ -157,7 +187,7 @@ def test_a_full_journal_result_is_incomplete(
 ) -> None:
     """Older messages may be missing, including the reload before the oldest."""
     crash = _utc(8, 12, 0)
-    limit = command_api.LODY_OOM_RECORDS
+    limit = journals_api.LODY_OOM_RECORDS
     later = tuple(_reloaded(crash + 60 + index) for index in range(limit - 1))
     row = _row(monkeypatch, tmp_path, crash, _record(crash - 3), *later)
     assert "13:00 signal; OOM journal incomplete)" in row, (
