@@ -3,43 +3,60 @@
 The module attributes a project's transcripts to the live Claude process that
 owns the working directory, and keeps ambiguous or stale child evidence
 explicitly unknown rather than reporting it as running work.
+
+It reads transcripts through ``transcripts`` and takes each child's state from
+``turns``. ``agents`` builds a ``Scan`` and calls ``owned_counts`` for each
+Claude worker.
 """
 
+import dataclasses
 import re
 import typing as typ
 
 import sysdoctor.transcripts as transcript_api
+import sysdoctor.turns as turn_api
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
 
-def _claude_counts(process: Path, home: Path, counts: dict[str, int]) -> None:
+@dataclasses.dataclass(frozen=True, slots=True)
+class Scan:
+    """Where native Claude data lives and the moment recency is measured from."""
+
+    home: Path
+    now: float
+
+
+def _claude_counts(process: Path, scan: Scan, counts: dict[str, int]) -> None:
     """Inspect one Claude owner's project, preserving stale child uncertainty."""
     try:
         cwd = str((process / "cwd").readlink())
-        project = home / ".claude/projects" / re.sub(r"[^a-zA-Z0-9_-]", "-", cwd)
+        project = scan.home / ".claude/projects" / re.sub(r"[^a-zA-Z0-9_-]", "-", cwd)
         roots = list(project.glob("*.jsonl"))
         if not roots:
             counts["top_unknown"] += 1
             return
         root = max(roots, key=lambda path: path.stat().st_mtime)
-        state, stamp = transcript_api.native_record(root, "claude")
+        state, parent = transcript_api.observed_turn(root, "claude", "top", scan.now)
         counts[f"top_{state}"] += 1
+        # Children run inside the parent process, so a retained transcript is
+        # all the evidence there is; recency separates current work from
+        # history the session has accumulated since it started.
         for child in root.with_suffix("").glob("subagents/*.jsonl"):
-            child_state, child_stamp = transcript_api.native_record(child, "claude")
-            # An unfinished child older than a completed parent may be cancelled
-            # or abandoned. Its retained transcript is not proof of running work.
-            if (state, child_state) == ("idle", "active") and child_stamp <= stamp:
-                child_state = "unknown"
-            counts[f"sub_{child_state}"] += 1
+            state = turn_api.child_state(
+                transcript_api.native_record(child, "claude"),
+                transcript_api.quiet_for(child, scan.now),
+                parent,
+            )
+            counts[f"sub_{state}"] += 1
     except OSError:
         counts["top_unknown"] += 1
 
 
 def owned_counts(
     process: Path,
-    home: Path,
+    scan: Scan,
     counts: dict[str, int],
     workers: dict[str, tuple[Path, str, str]],
 ) -> None:
@@ -53,7 +70,7 @@ def owned_counts(
     if cwd is None or owners > 1:
         counts["top_unknown"] += 1
     else:
-        _claude_counts(process, home, counts)
+        _claude_counts(process, scan, counts)
 
 
 def _agent_cwd(process: Path) -> str | None:
