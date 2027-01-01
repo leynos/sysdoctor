@@ -155,32 +155,25 @@ def _with_restarts(
     seen = restarts_api.coverage(
         logs.newest, since, missed=bool(logs.failed or logs.truncated)
     )
-    if seen is restarts_api.Coverage.NONE:
-        return dataclasses.replace(instance, restarts=None)
-    found = restarts_api.find_restarts(
-        lines_api.read_events(logs.text), since, instance.daemon_started
+    # Without a log for today, older ones say nothing that may be shown.
+    events = (
+        [] if seen is restarts_api.Coverage.NONE else lines_api.read_events(logs.text)
     )
+    found = restarts_api.find_restarts(events, since, instance.daemon_started)
     kills, gap = (
         journal_api.kills(timeout, sources.journal)
         if found
         else ([], kills_api.JournalGap.NONE)
     )
-    restarts = tuple(
-        restarts_api.attribute(
-            found, restarts_api.OomEvidence(tuple(kills), moment.rose_during)
-        )
-    )
-    is_whole = seen is restarts_api.Coverage.WHOLE
+    evidence = restarts_api.OomEvidence(tuple(kills), moment.rose_during)
+    shown = restarts_api.shown(seen, restarts_api.attribute(found, evidence))
     return dataclasses.replace(
         instance,
-        restarts=restarts,
-        is_partial=not is_whole,
+        restarts=shown.listed,
+        is_partial=shown.is_partial,
         journal_gap=gap,
         is_first_worker=restarts_api.infers_first_worker(
-            instance.daemon_started,
-            instance.worker_started,
-            restarts if is_whole else None,
-            since,
+            instance.daemon_started, instance.worker_started, shown.complete, since
         ),
     )
 

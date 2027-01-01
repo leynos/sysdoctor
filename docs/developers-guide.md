@@ -134,8 +134,8 @@ modules split by what they may touch:
   `RestartRequested`) and why a worker went: a `Cause`, an `ExitStatus` or an
   `UnrecognizedExit`.
 - `lody_restarts.py` holds the rules over them: `find_restarts`, `read_from`,
-  `coverage`, `infers_first_worker` and `attribute`. `lody_kills.py` says which
-  journal notices are kills (`needs_reload_check`, `weigh_journal`,
+  `coverage`, `shown`, `infers_first_worker` and `attribute`. `lody_kills.py`
+  says which journal notices are kills (`needs_reload_check`, `weigh_journal`,
   `notices_no_reload_explains`) and names any `JournalGap`. Neither reads a
   file, a clock or a log format. Test them with typed values and explicit times.
 - `lody_log_lines.py` is the only module that knows Lody's line forms.

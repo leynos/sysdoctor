@@ -272,6 +272,49 @@ def coverage(newest: float, day_start: float, *, missed: bool) -> Coverage:
     return Coverage.PARTIAL if missed else Coverage.WHOLE
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class Shown:
+    """What a pass over the logs allows to be said of the day's restarts.
+
+    ``listed`` is ``None`` when nothing can be said. ``is_partial`` marks a list
+    that may be missing some, and ``complete`` holds the restarts only when
+    none can be missing.
+    """
+
+    listed: tuple[Restart, ...] | None
+    is_partial: bool = False
+    complete: tuple[Restart, ...] | None = None
+
+
+def shown(seen: Coverage, restarts: cabc.Sequence[Restart]) -> Shown:
+    """Say which restarts may be listed, and how far they can be trusted.
+
+    Parameters
+    ----------
+    seen : Coverage
+        How much of the day the logs show.
+    restarts : collections.abc.Sequence[Restart]
+        The restarts found in them.
+
+    Returns
+    -------
+    Shown
+        Nothing without a log for today, a lower bound from a partial pass, and
+        the whole list from a whole one.
+
+    Examples
+    --------
+    >>> shown(Coverage.NONE, []).listed is None
+    True
+    """
+    if seen is Coverage.NONE:
+        return Shown(None)
+    listed = tuple(restarts)
+    if seen is Coverage.PARTIAL:
+        return Shown(listed, is_partial=True)
+    return Shown(listed, complete=listed)
+
+
 def _was_oom(at: float, evidence: OomEvidence) -> bool:
     """Report whether the evidence places an OOM kill at this crash.
 

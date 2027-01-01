@@ -226,3 +226,27 @@ def test_a_restart_asked_for_while_the_heap_drains_keeps_its_cause() -> None:
     assert restarts_api.find_restarts(events, 0.0) == [
         restarts_api.Restart(20, events_api.Cause.REMOTE_RESTART)
     ], "one restart, and the request names it"
+
+
+_ONE = (restarts_api.Restart(5.0, events_api.Cause.UNKNOWN),)
+
+
+@pytest.mark.parametrize(
+    ("seen", "expected"),
+    [
+        pytest.param("NONE", (None, False, None), id="unavailable"),
+        pytest.param("PARTIAL", (_ONE, True, None), id="partial"),
+        pytest.param("WHOLE", (_ONE, False, _ONE), id="complete"),
+    ],
+)
+def test_what_may_be_shown_of_a_days_restarts(
+    seen: str,
+    expected: tuple[
+        tuple[restarts_api.Restart, ...] | None,
+        bool,
+        tuple[restarts_api.Restart, ...] | None,
+    ],
+) -> None:
+    """Only a whole pass gives a count that is exact and rules restarts out."""
+    shown = restarts_api.shown(restarts_api.Coverage[seen], _ONE)
+    assert (shown.listed, shown.is_partial, shown.complete) == expected, seen
