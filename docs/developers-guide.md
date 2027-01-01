@@ -72,6 +72,13 @@ such as what a command reports for a given host state. Feature files live in
 module; steps that features share live in `tests/steps/`. Unit and property
 tests remain plain `pytest` and Hypothesis.
 
+Steps that run the installed `sysdoctor` command live in
+`tests/steps/command_steps.py`; its module docstring says how to load them. The
+command runs with stubbed host commands and a fixture process table:
+`tests/steps/procfs_redirect/sitecustomize.py`, put on `PYTHONPATH`, points
+every `pathlib` path under `/proc` at that table, in the command and in the
+companions it starts. Nothing in the package exists for this.
+
 - Bound every loop and sample a bounded number of Hypothesis examples. The
   suite is run under a memory cap in constrained environments, for example
   `systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0 make test`.

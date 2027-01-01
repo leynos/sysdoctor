@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from steps.marker_worker import add_marker_worker
+from native_processes import add_process
 from test_sysdoctor_lody_memory import _line, _probe
 from test_sysdoctor_lody_runner import UNIT as RUNNER_UNIT
 from test_sysdoctor_lody_runner import _forbid_journal, _log_line, _logs, _tree
@@ -121,7 +121,7 @@ def test_a_supervised_worker_without_a_map_keeps_its_log_readings(
 
 def _write_marked_procfs(proc: Path) -> None:
     """Give a fixture ``/proc`` a load and a Codex worker no real host has."""
-    add_marker_worker(proc)
+    add_process(proc, 4242, "codex")
     (proc / "loadavg").write_text("9.87 6.54 3.21 1/1 4242\n", encoding="utf-8")
 
 
@@ -172,7 +172,7 @@ def test_the_printed_dashboard_names_an_unreadable_map(
     printed = capsys.readouterr().out
     rows = {line.split("  ")[0].strip(): line for line in printed.splitlines()}
     assert "load 9.87/6.54/3.21 " in rows["CPU"], "counters come from the fixture"
-    assert "top-level: 0 active, 0 idle, 1 unknown" in rows["Codex agents"], (
+    assert "0 idle, 0 ended early, 1 unknown; sub-agents" in rows["Codex agents"], (
         "the only Codex worker is the fixture's"
     )
     assert "WASM map unavailable (not found); " in rows["Lody memory"], printed
