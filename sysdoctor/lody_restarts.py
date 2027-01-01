@@ -154,11 +154,10 @@ def find_restarts(
     worker start that nothing explains is one too, with an unknown cause,
     unless it is the first after the daemon's own start.
 
-    When lines may be missing, what may have happened before ``since`` is not
-    counted, though it still explains what follows: a start that no exit line
-    reports, or a retry that may repeat an older one. An earlier line from
-    ``since`` on settles it, unless that is a spawn line, which may belong to
-    the same replacement.
+    On a partial scan a crash report or a start counts only after an earlier
+    line from ``since`` on, though it still explains what follows: a report may
+    repeat an older one at any delay. A spawn line is no such line, as it may
+    belong to the same replacement. A restart request counts by its own line.
 
     Parameters
     ----------
@@ -185,7 +184,9 @@ def find_restarts(
     """
     history = _History(launched, has_witness=not is_partial)
     for event in sorted(events, key=operator.attrgetter("at")):
-        history.has_witness |= events_api.earliest_exit(event) >= since
+        # A restart request is written once, so its own line dates it.
+        if isinstance(event, events_api.RestartRequested) and event.at >= since:
+            history.has_witness = True
         history.read(event)
         if event.at >= since and not isinstance(event, events_api.WorkerSpawned):
             history.has_witness = True

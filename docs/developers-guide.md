@@ -135,8 +135,7 @@ modules split by what they may touch:
 - `lody_events.py` defines the events (`RunnerStarted`, `WorkerSpawned`,
   `WorkerStarted`, `HeapRestartAnnounced`, `RetryPublished` and
   `RestartRequested`) and why a worker went: a `Cause`, an `ExitStatus` or an
-  `UnrecognizedExit`. It also holds `earliest_exit`, how early the exit behind
-  a line may have been, and the two Lody timings that bound it.
+  `UnrecognizedExit`.
 - `lody_restarts.py` holds the rules over them: `find_restarts`, `read_from`,
   `coverage`, `shown`, `infers_first_worker` and `attribute`. `lody_kills.py`
   says which journal messages are OOM notices or reloads (`classify`, on plain

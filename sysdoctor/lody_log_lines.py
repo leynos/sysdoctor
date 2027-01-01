@@ -20,8 +20,6 @@ CRASH = re.compile(
 )
 REMOTE = re.compile(_RUNNER + r"Worker requested remote restart; respawning")
 SPAWNED = re.compile(_RUNNER + "CLI process spawned")
-# The phases that a crash report has only when it is published again.
-REPEAT_PHASES = ("[offline] ", "[starting] ")
 LAUNCHED = re.compile(_RUNNER + r"Lody CLI v")
 PLANNED = re.compile(
     _PREFIX + r"\[start\] .*Loro WebAssembly live heap stays over its limit"
@@ -90,9 +88,7 @@ def _event(at: float, line: str) -> events_api.Event | None:
         return events_api.RestartRequested(at)
     if crash := CRASH.match(line):
         delay = int(crash["delay"]) if crash["delay"] else None
-        is_repeat = any(phase in crash[0] for phase in REPEAT_PHASES)
-        cause = _exit_cause(crash["code"])
-        return events_api.RetryPublished(at, cause, delay, is_repeat)
+        return events_api.RetryPublished(at, _exit_cause(crash["code"]), delay)
     return next((kind(at) for pattern, kind in _MARKS if pattern.match(line)), None)
 
 

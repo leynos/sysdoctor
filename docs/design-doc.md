@@ -262,19 +262,19 @@ probe gives up or its delay runs out, in whatever phase it is then in. So the
 same crash report with no spawn or start since is the same exit; a replacement
 that dies without a banner has its own spawn line, and counts. Without a log
 written today the restarts are unknown. A partial scan gives a lower bound,
-which must be certain. There, what may have happened before midnight is not
-counted, though it still explains what follows: a start that no exit line
-reports, whether unexplained or announced as a heap restart, and a retry that
-may repeat an older one. The runner publishes a crash first as `reconnecting`,
-while its retry timer pends, and repeats it in that phase only until the timer
-fires, so such a line older than its wait plus a second is not in doubt. The
-wait is at most 60 seconds. Once the timer has fired the phase is `offline` or
-`starting`, which only a repeat has, with no bound on its age. An earlier line
-of today settles either, unless it is a spawn line, which may belong to the
-same replacement. `lody_restarts` also attributes OOM kills from the unit
-journal and the rise of `memory.events` `oom_kill` across the dashboard's
-sample window. Only lines led by the writing component count, so quoted text in
-other log messages is not an event.
+which must be certain. There, neither a crash report nor a start that no exit
+line reports is counted until an earlier line of today has been read, though it
+still explains what follows. The runner may publish a waiting crash again while
+its retry timer pends, and a timer has no latest time to fire: after the
+machine sleeps it fires late. So neither the phase nor the announced delay
+dates a report. A spawn line does not count as an earlier line, because it may
+belong to the same replacement, and a restart request counts by its own line.
+The price is that the day's first crash goes uncounted when nothing earlier
+from today was read, even at noon; the row says that the logs were only partly
+read. `lody_restarts` also attributes OOM kills from the unit journal and the
+rise of `memory.events` `oom_kill` across the dashboard's sample window. Only
+lines led by the writing component count, so quoted text in other log messages
+is not an event.
 
 The journal evidence is the user manager's own notice that the kernel's OOM
 killer took a process of the unit. The manager writes that notice again as each
