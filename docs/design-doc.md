@@ -295,8 +295,8 @@ names a kill.
 files that `lody_restart_files` finds and decodes. The shared 8 MiB budget
 keeps only a log's newest part, which on a busy host hid the morning's
 restarts. The pass streams every log written today line by line, keeps only the
-matching lines, and stops at 256 MiB or 10 seconds, reading the newest files
-first.
+matching lines, and stops at 256 MiB, 10 seconds (the listing included), 50,000
+kept lines or 10,000 directory entries, reading the newest files first.
 
 ### 6.2. Agent turns
 
