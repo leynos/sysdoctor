@@ -146,24 +146,29 @@ whether the window is evidence of a kill. The result goes into
 The `Scratch sweep` and `uv cache prune` rows come from four modules, split by
 what each may touch:
 
-- `host.py` reads the systemd property strings. `timer_health(units, stem)`
-  takes every probed unit's properties and the name that a `.service` and a
-  `.timer` share. It returns `Unavailable` when either was not returned;
-  `Not installed` when both are `not-found`; a `WARNING` naming any other unit
-  that is not loaded; and otherwise a headline, the timer's state, the last run
-  and the last trigger. The headline is a `WARNING` for a failed or disabled
-  timer or an unsuccessful service, `Running` while the service runs,
-  `No run since the user manager started` without an exit time, and
-  `Healthy (oneshot idle)` after a finished run. `last_run_succeeded(service)`
-  says whether a loaded unit's finished run succeeded.
-- `timers.py` is pure. `last_run` picks the summary that carries the service's
-  invocation identifier and returns it as a `SweepRun`, or an `Unknown` reason.
+- `host.py` reads the systemd property strings. `timer_units(units, stem)`
+  translates every probed unit's properties, for the name that a `.service` and
+  a `.timer` share, into a `timers.Service` and a `timers.Timer`, with `None`
+  for a unit that was not returned. It judges nothing and words nothing.
+- `timers.py` is pure and imports no adapter. `assess` returns an `Assessment`:
+  `UNAVAILABLE` when either unit was not returned; `NOT_INSTALLED` when both
+  are not found; `WARNING` with typed reasons, for a unit that is not loaded, a
+  timer that is inactive or not enabled, or an unsuccessful service; `RUNNING`;
+  `NO_RUN` without an exit time; and `HEALTHY` after a finished run.
+  `has_succeeded` says whether a loaded service's finished run succeeded.
+  `last_run` picks the summary that carries the service's invocation identifier
+  and returns it as a `SweepRun`, or an `Unknown` reason.
 - `timer_journal.py` reads the sweep's summaries through a
   `journal.JournalReader` that tests supply, and alone knows the journal's
   field names and the summary's wording. A property test holds its parser to
   the read's own `--grep` filter, in `command_journals.py`.
-- `timer_report.py` words the rows. `timer_rows`, which `rows` calls, takes the
-  health of both timers from `timer_health` and adds the sweep's run mode.
+- `timer_report.py` holds every word of the rows. `timer_rows`, which `rows`
+  calls, assesses both timers and, when the sweep's run succeeded, adds its run
+  mode.
+
+The values carry the manager's own words beside what they mean, for the report
+to print; no rule in `timers.py` reads them. `cleanup_health`, in `host.py`,
+predates this split and still judges and words the rust-cleanup row itself.
 
 `journal.py` holds the `JournalReader` type and the one reader of a JSON
 journal record, and `units.timestamp` reads a unit's printed time.
@@ -269,9 +274,6 @@ as the Lody ones below:
 - The `host` fixtures of `test_sysdoctor_timer_behaviour.py` and
   `test_sysdoctor_lody_behaviour.py` each stand in for the host behind a whole
   dashboard run. They stub different commands and hold different state.
-- `_units` and `check` in `test_sysdoctor_timer_health.py` both name a unit
-  from its stem and kind, one to build the manager's reply and the other to
-  state the property over it.
 
 ### Lody restart test duplication
 

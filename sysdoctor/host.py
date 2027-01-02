@@ -10,6 +10,7 @@ from pathlib import Path
 
 import sysdoctor.command as command_api
 import sysdoctor.procfs as procfs_api
+import sysdoctor.timers as timers_api
 
 
 def sample() -> dict:
@@ -127,34 +128,67 @@ def cleanup_health(units: dict[str, dict[str, str]]) -> str:
     )
 
 
-def last_run_succeeded(service: dict[str, str]) -> bool:
-    """Report whether the manager remembers a successful run of a loaded unit.
+_LOADS = {"loaded": timers_api.Load.LOADED, "not-found": timers_api.Load.NOT_FOUND}
+_AUTOSTARTS = {
+    "enabled": timers_api.Autostart.PERSISTENT,
+    "enabled-runtime": timers_api.Autostart.UNTIL_REBOOT,
+}
 
-    A restarted manager reports success for a unit it has not run, so the run
-    must also have finished.
 
-    Parameters
-    ----------
-    service : dict[str, str]
-        The oneshot service's properties.
+def _timer_service(unit: dict[str, str]) -> timers_api.Service:
+    """Translate a oneshot service's properties.
 
     Returns
     -------
-    bool
-        Whether a finished run is recorded and it succeeded.
-
-    Examples
-    --------
-    >>> last_run_succeeded({"LoadState": "loaded", "Result": "success"})
-    False
+    sysdoctor.timers.Service
+        The service as plain values.
     """
-    if not service.get("ExecMainExitTimestamp"):
-        return False
-    return (service.get("LoadState"), service.get("Result")) == ("loaded", "success")
+    activity = timers_api.Activity.IDLE
+    if unit.get("ActiveState") == "failed":
+        activity = timers_api.Activity.FAILED
+    elif _is_running(unit):
+        activity = timers_api.Activity.RUNNING
+    return timers_api.Service(
+        load=_LOADS.get(unit.get("LoadState", ""), timers_api.Load.OTHER),
+        activity=activity,
+        has_success_result=unit.get("Result") == "success",
+        has_zero_exit=unit.get("ExecMainStatus") == "0",
+        invocation=unit.get("InvocationID", ""),
+        load_word=unit.get("LoadState"),
+        state_word=unit.get("ActiveState"),
+        result_word=unit.get("Result"),
+        exit_word=unit.get("ExecMainStatus"),
+        started=unit.get("ExecMainStartTimestamp"),
+        finished=unit.get("ExecMainExitTimestamp"),
+    )
 
 
-def timer_health(units: dict[str, dict[str, str]], stem: str) -> str:
-    """Assess one user timer and its oneshot service.
+def _timer(unit: dict[str, str]) -> timers_api.Timer:
+    """Translate a timer's properties.
+
+    Returns
+    -------
+    sysdoctor.timers.Timer
+        The timer as plain values.
+    """
+    return timers_api.Timer(
+        load=_LOADS.get(unit.get("LoadState", ""), timers_api.Load.OTHER),
+        is_active=unit.get("ActiveState") == "active",
+        autostart=_AUTOSTARTS.get(
+            unit.get("UnitFileState", ""), timers_api.Autostart.OFF
+        ),
+        load_word=unit.get("LoadState"),
+        state_word=unit.get("ActiveState"),
+        substate_word=unit.get("SubState"),
+        autostart_word=unit.get("UnitFileState"),
+        last_trigger=unit.get("LastTriggerUSec"),
+    )
+
+
+def timer_units(
+    units: dict[str, dict[str, str]], stem: str
+) -> tuple[timers_api.Service | None, timers_api.Timer | None]:
+    """Translate one user timer and its oneshot service for ``timers.assess``.
 
     Parameters
     ----------
@@ -165,49 +199,19 @@ def timer_health(units: dict[str, dict[str, str]], stem: str) -> str:
 
     Returns
     -------
-    str
-        ``Not installed``, or the health, timer state and last run.
+    tuple[sysdoctor.timers.Service | None, sysdoctor.timers.Timer | None]
+        The pair, with ``None`` for a unit the manager did not answer about.
 
     Examples
     --------
-    >>> absent = {"LoadState": "not-found"}
-    >>> timer_health({"a.service": absent, "a.timer": absent}, "a")
-    'Not installed'
+    >>> timer_units({}, "a")
+    (None, None)
     """
-    service = units.get(f"{stem}.service", {})
-    timer = units.get(f"{stem}.timer", {})
-    if not service or not timer:
-        return "Unavailable: the user manager could not be queried"
-    states = {"service": service, "timer": timer}
-    unloaded = {
-        kind: unit.get("LoadState", "unknown")
-        for kind, unit in states.items()
-        if unit.get("LoadState") != "loaded"
-    }
-    if list(unloaded.values()) == ["not-found", "not-found"]:
-        return "Not installed"
-    if unloaded:
-        notes = (f"{kind} unit {state}" for kind, state in unloaded.items())
-        return "WARNING: " + "; ".join(notes)
-    running = _is_running(service)
-    warnings = _cleanup_warnings(service, timer, running=running)
-    if warnings:
-        headline = "WARNING: " + "; ".join(warnings)
-    elif running:
-        headline = "Running"
-    elif not service.get("ExecMainExitTimestamp"):
-        # A restarted manager reports success for a unit it has not run.
-        headline = "No run since the user manager started"
-    else:
-        headline = "Healthy (oneshot idle)"
-    detail = _cleanup_detail(service, running=running)
-    ran = running or service.get("ExecMainExitTimestamp")
-    if not ran and service.get("Result") == "success":
-        detail = "no recorded result"
+    service = units.get(f"{stem}.service")
+    timer = units.get(f"{stem}.timer")
     return (
-        f"{headline}; timer {timer.get('ActiveState', '?')}/"
-        f"{timer.get('SubState', '?')}; {detail}; "
-        f"last timer trigger {timer.get('LastTriggerUSec') or 'never'}"
+        _timer_service(service) if service else None,
+        _timer(timer) if timer else None,
     )
 
 

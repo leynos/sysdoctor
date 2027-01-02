@@ -641,8 +641,8 @@ members = ["tests/test_sysdoctor_lody_lower_bound.py::test_the_property_catches_
 reason = "A property and the planted fault that shows it can fail run the same check on purpose."
 
 [[tool.duplication_gate.allow]]
-members = ["sysdoctor/lody_events.py::Cause", "sysdoctor/lody_kills.py::JournalGap"]
-reason = "Two unrelated enumerations; each lists its own members, which is all that they share."
+members = ["sysdoctor/lody_events.py::Cause", "sysdoctor/lody_kills.py::JournalGap", "sysdoctor/timers.py::Health"]
+reason = "Unrelated enumerations; each lists its own members, which is all that they share."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_buildlimits_dashboard.py", "tests/test_sysdoctor_cargo_dashboard.py", "tests/test_sysdoctor_lody_wasm.py"]
@@ -651,10 +651,6 @@ reason = "Each dashboard CLI test asserts its own exit contract in one line afte
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_timer_behaviour.py::host", "tests/test_sysdoctor_lody_behaviour.py::host"]
 reason = "Each stands in for the host behind a whole dashboard run and stubs the rows it does not test; the commands they answer and the state they hold differ. See docs/developers-guide.md#timer-test-duplication."
-
-[[tool.duplication_gate.allow]]
-members = ["tests/test_sysdoctor_timer_health.py::_units", "tests/test_sysdoctor_timer_health.py::check"]
-reason = "Both name a unit from its stem and kind: one builds the manager's reply, the other states the property over it. See docs/developers-guide.md#timer-test-duplication."
 
 # Skylos treats test-classified paths as entry points, so Vulture supplies
 # dead-helper detection there. Names collected by pytest are entry points;
