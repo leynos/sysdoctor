@@ -84,6 +84,11 @@ accepts these shapes only:
   manager keeps the identifier after a oneshot has finished (seen in systemd
   258). Without either, the run mode is unknown.
 
+  A oneshot's `Result=success` alone is not a run result. A user manager that
+  has restarted, after a reboot for instance, reports it for a unit that it has
+  not run. So without an exit time the timer row says that no run is recorded,
+  and the sweep's journal is not read.
+
   ```bash
   journalctl --user -u stale-scratch-sweep.service \
     --grep '^(would remove|removed) [0-9]+ directories, about ' \

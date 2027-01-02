@@ -141,11 +141,32 @@ clock at each end of its sample window; the later reading is the observation's
 whether the window is evidence of a kill. The result goes into
 `DashboardInputs.lody`, which `lody_rows` renders with `lody_report.render`.
 
-`timers.timer_rows` renders the `Scratch sweep` and `uv cache prune` rows from
-the unit properties and the sweep's journal summary, which it reads through a
-`journal.JournalReader` that tests supply. `journal.py` holds that type and the
-one reader of a JSON journal record, and `units.timestamp` reads a unit's
-printed time.
+## Timer rows
+
+The `Scratch sweep` and `uv cache prune` rows come from four modules, split by
+what each may touch:
+
+- `host.py` reads the systemd property strings. `timer_health(units, stem)`
+  takes every probed unit's properties and the name that a `.service` and a
+  `.timer` share. It returns `Unavailable` when either was not returned;
+  `Not installed` when both are `not-found`; a `WARNING` naming any other unit
+  that is not loaded; and otherwise a headline, the timer's state, the last run
+  and the last trigger. The headline is a `WARNING` for a failed or disabled
+  timer or an unsuccessful service, `Running` while the service runs,
+  `No run since the user manager started` without an exit time, and
+  `Healthy (oneshot idle)` after a finished run. `last_run_succeeded(service)`
+  says whether a loaded unit's finished run succeeded.
+- `timers.py` is pure. `last_run` picks the summary that carries the service's
+  invocation identifier and returns it as a `SweepRun`, or an `Unknown` reason.
+- `timer_journal.py` reads the sweep's summaries through a
+  `journal.JournalReader` that tests supply, and alone knows the journal's
+  field names and the summary's wording. A property test holds its parser to
+  the read's own `--grep` filter, in `command_journals.py`.
+- `timer_report.py` words the rows. `timer_rows`, which `rows` calls, takes the
+  health of both timers from `timer_health` and adds the sweep's run mode.
+
+`journal.py` holds the `JournalReader` type and the one reader of a JSON
+journal record, and `units.timestamp` reads a unit's printed time.
 
 ## Lody restart reporting
 
@@ -237,6 +258,20 @@ focused refactors:
 
 Run `make lint` and `make test` after each refactor. Do not replace entries
 with directory exclusions or a higher threshold.
+
+### Timer test duplication
+
+The entries that name the timer tests are reviewed exceptions of the same kind
+as the Lody ones below:
+
+- `test_sysdoctor_timers.py` opens with the same test-library imports as two
+  property modules, and their cases share no subject.
+- The `host` fixtures of `test_sysdoctor_timer_behaviour.py` and
+  `test_sysdoctor_lody_behaviour.py` each stand in for the host behind a whole
+  dashboard run. They stub different commands and hold different state.
+- `_units` and `check` in `test_sysdoctor_timer_health.py` both name a unit
+  from its stem and kind, one to build the manager's reply and the other to
+  state the property over it.
 
 ### Lody restart test duplication
 

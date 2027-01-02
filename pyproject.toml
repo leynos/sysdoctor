@@ -566,7 +566,7 @@ reason = "Imported unchanged from the source repository as a parity import; the 
 
 [[tool.duplication_gate.allow]]
 members = ["sysdoctor/buildlimits_collect.py", "sysdoctor/companions.py", "sysdoctor/timers.py"]
-reason = "Each leaves early with its own text when one optional reading is absent; the readings and the texts share no meaning."
+reason = "Each leaves early with its own answer when one optional reading is absent; the readings and the answers share no meaning."
 
 [[tool.duplication_gate.allow]]
 unit = "tests/test_sysdoctor_buildlimits_cache.py"
@@ -634,7 +634,7 @@ reason = "The row and the JSON object present the same restarts and journal gap 
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_buildlimits_admission.py", "tests/test_sysdoctor_lody_scan_lines.py", "tests/test_sysdoctor_timers.py"]
-reason = "These test modules open with the same test-library imports; their cases share no subject. See docs/developers-guide.md#lody-restart-test-duplication."
+reason = "These test modules open with the same test-library imports; their cases share no subject. See docs/developers-guide.md#timer-test-duplication."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_lody_lower_bound.py::test_the_property_catches_a_start_listed_without_evidence", "tests/test_sysdoctor_lody_lower_bound.py::test_a_partial_scan_lists_only_what_the_whole_scan_counts"]
@@ -650,11 +650,11 @@ reason = "Each dashboard CLI test asserts its own exit contract in one line afte
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_timer_behaviour.py::host", "tests/test_sysdoctor_lody_behaviour.py::host"]
-reason = "Each stands in for the host behind a whole dashboard run and stubs the rows it does not test; the commands they answer and the state they hold differ."
+reason = "Each stands in for the host behind a whole dashboard run and stubs the rows it does not test; the commands they answer and the state they hold differ. See docs/developers-guide.md#timer-test-duplication."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_timer_health.py::_units", "tests/test_sysdoctor_timer_health.py::check"]
-reason = "Both name a unit from its stem and kind: one builds the manager's reply, the other states the property over it."
+reason = "Both name a unit from its stem and kind: one builds the manager's reply, the other states the property over it. See docs/developers-guide.md#timer-test-duplication."
 
 # Skylos treats test-classified paths as entry points, so Vulture supplies
 # dead-helper detection there. Names collected by pytest are entry points;
