@@ -33,18 +33,7 @@ class WasmMap:
 
 
 def _map_spans(lines: list[str]) -> list[tuple[int, int, str]]:
-    """Parse map ranges and join adjacent ranges with the same access mode.
-
-    Parameters
-    ----------
-    lines : list[str]
-        Lines from a process's address-space map.
-
-    Returns
-    -------
-    list[tuple[int, int, str]]
-        Start, end and access mode for each contiguous span.
-    """
+    """Parse map ranges and join adjacent ranges with the same access mode."""
     spans: list[tuple[int, int, str]] = []
     for line in lines:
         fields = line.split()
@@ -66,20 +55,7 @@ def _is_wasm_reservation(
     writable: tuple[int, int, str],
     guard: tuple[int, int, str],
 ) -> bool:
-    """Recognize the observed writable span followed by its reserved guard.
-
-    Parameters
-    ----------
-    writable : tuple[int, int, str]
-        Span that the runtime can write.
-    guard : tuple[int, int, str]
-        Span immediately after it.
-
-    Returns
-    -------
-    bool
-        Whether the pair matches one of the observed reservation layouts.
-    """
+    """Recognize the observed writable span followed by its reserved guard."""
     base, top, mode = writable
     gap, limit, gap_mode = guard
     return (
@@ -94,16 +70,14 @@ def _is_wasm_reservation(
 
 
 def _read_failure(error: OSError) -> str:
-    """Name a failed map read without echoing the path or the system's text.
-
-    Returns
-    -------
-    str
-        A fixed reason: ``not found``, ``permission denied`` or ``read failed``.
-    """
-    if isinstance(error, FileNotFoundError | ProcessLookupError):
-        return "not found"
-    return "permission denied" if isinstance(error, PermissionError) else "read failed"
+    """Name a failed map read without echoing the path or the system's text."""
+    match error:
+        case FileNotFoundError() | ProcessLookupError():
+            return "not found"
+        case PermissionError():
+            return "permission denied"
+        case _:
+            return "read failed"
 
 
 def read_map(pid: str, proc_root: Path) -> WasmMap:
@@ -166,18 +140,7 @@ def describe(wasm: WasmMap) -> str:
 
 
 def _summary(sizes: tuple[int, ...]) -> str:
-    """Describe measured WebAssembly memories, largest first.
-
-    Parameters
-    ----------
-    sizes : tuple[int, ...]
-        Accessible memory sizes in MiB, largest first.
-
-    Returns
-    -------
-    str
-        The largest memory against the 32-bit limit, then any others.
-    """
+    """Describe measured WebAssembly memories, largest first."""
     largest, *others = sizes
     summary = (
         f"WASM heap {largest}/{WASM_LIMIT_MIB} MiB "

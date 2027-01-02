@@ -187,13 +187,6 @@ when nothing matched, or `None` when the probe failed.
 
 `tests/features/lody_instance.feature` runs the whole command over fixtures.
 
-Steps that run the installed `sysdoctor` command live in
-`tests/steps/command_steps.py`; its module docstring says how to load them. The
-command runs with stubbed host commands and a fixture process table:
-`tests/steps/procfs_redirect/sitecustomize.py`, put on `PYTHONPATH`, points
-every `pathlib` path under `/proc` at that table, in the command and in the
-companions it starts. Nothing in the package exists for this.
-
 ## Static analysis exceptions
 
 Only `sysdoctor/command.py` and `sysdoctor/buildlimits_probe.py` import
