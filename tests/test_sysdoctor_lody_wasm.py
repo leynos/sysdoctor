@@ -150,9 +150,8 @@ def _read_from(monkeypatch: pytest.MonkeyPatch, proc: Path) -> None:
 def _run_dashboard(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
     *flags: str,
-) -> str:
+) -> None:
     """Run ``main`` over a Lody unit whose process has no map."""
     proc = tmp_path / "proc"
     _write_marked_procfs(proc)
@@ -171,7 +170,6 @@ def _run_dashboard(
         sys, "argv", ["sysdoctor", "--sample", "0.05", "--width", "400", *flags]
     )
     assert dashboard_api.main() == 0, "an unreadable map is not a failed run"
-    return capsys.readouterr().out
 
 
 def test_the_printed_dashboard_names_an_unreadable_map(
@@ -180,7 +178,8 @@ def test_the_printed_dashboard_names_an_unreadable_map(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The reason reaches the table that an operator reads."""
-    printed = _run_dashboard(monkeypatch, tmp_path, capsys)
+    _run_dashboard(monkeypatch, tmp_path)
+    printed = capsys.readouterr().out
     rows = {line.split("  ")[0].strip(): line for line in printed.splitlines()}
     assert "load 9.87/6.54/3.21 " in rows["CPU"], "counters come from the fixture"
     assert "0 idle, 0 ended early, 1 unknown; sub-agents" in rows["Codex agents"], (
@@ -196,8 +195,11 @@ def test_the_json_document_carries_the_map_reason_and_the_instance(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """One document holds both rows and the instance's own object."""
-    document = json.loads(_run_dashboard(monkeypatch, tmp_path, capsys, "--json"))
+    _run_dashboard(monkeypatch, tmp_path, "--json")
+    document = json.loads(capsys.readouterr().out)
     assessments = document["assessments"]
-    assert "WASM map unavailable (not found); " in assessments["Lody memory"]
+    assert "WASM map unavailable (not found); " in assessments["Lody memory"], (
+        "the reason reaches the document"
+    )
     assert "Lody instance" in assessments, sorted(assessments)
     assert document["lody"]["worker"]["restarts"] is None, "no log was written"
