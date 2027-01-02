@@ -1,6 +1,29 @@
 """Keep the dashboard's sampled rows total when a sample is incomplete."""
 
+import typing as typ
+
+import pytest
+
+import sysdoctor.procfs as procfs_api
 import sysdoctor.rows as rows_api
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
+
+
+@pytest.fixture
+def fixed_load(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer the CPU row's load read, so that no test reads the host's."""
+
+    def read(path: Path) -> str:
+        """Give a load for the one file that the row reads."""
+        assert path.as_posix() == "/proc/loadavg", path
+        return "9.87 6.54 3.21 1/1 4242\n"
+
+    monkeypatch.setattr(procfs_api, "read", read)
+
+
+pytestmark = pytest.mark.usefixtures(fixed_load.__name__)
 
 
 def test_unequal_cpu_samples_report_unavailable() -> None:
@@ -21,5 +44,6 @@ def test_equal_cpu_samples_report_the_sampled_shares() -> None:
 
     _label, assessment = rows_api.cpu_row(before, after)
 
+    assert assessment.startswith("load 9.87/6.54/3.21 "), "the load is the fixture's"
     assert "sampled idle 20%" in assessment, assessment
     assert "I/O wait 10%" in assessment, "delta 3 and 4 are 200 and 100 of 1000"
