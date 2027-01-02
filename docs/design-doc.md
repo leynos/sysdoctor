@@ -73,10 +73,29 @@ through injectable `stat` and `usage` calls.
 executed and returns `(-1, "", False)` for a rejected vector. The allowlist
 accepts these shapes only:
 
-- `systemctl [--user] show UNIT... --property=<fixed list>` for the seven fixed
+- `systemctl [--user] show UNIT... --property=<fixed list>` for the eleven fixed
   units.
 - `journalctl --user` for the Lody event-loop read, with a digits-only,
   non-zero `_PID=` selector, and for the Rust cleanup service's last 60 records.
+- The scratch sweep's last 20 summary lines. A summary counts only when its
+  `_SYSTEMD_INVOCATION_ID` equals the service's `InvocationID`, which the unit
+  read returns: times cannot tell two runs apart, because a run's start is
+  given in whole seconds. A user service's output carries that field, and the
+  manager keeps the identifier after a oneshot has finished (seen in systemd
+  258). Without either, the run mode is unknown.
+
+  A oneshot's `Result=success` alone is not a run result. A user manager that
+  has restarted, after a reboot for instance, reports it for a unit that it has
+  not run. So without an exit time the timer row says that no run is recorded,
+  and the sweep's journal is not read.
+
+  ```bash
+  journalctl --user -u stale-scratch-sweep.service \
+    --grep '^(would remove|removed) [0-9]+ directories, about ' \
+    --no-pager -n 20 -o json \
+    --output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID
+  ```
+
 - The OOM notice read behind [restart attribution](#61-lody-memory):
 
   ```bash

@@ -565,8 +565,8 @@ unit = "sysdoctor/buildlimits.py"
 reason = "Imported unchanged from the source repository as a parity import; the repeated structure is retained until a behaviour-preserving consolidation is reviewed. Imported locations: sysdoctor/buildlimits.py:177-179, sysdoctor/buildlimits.py:270-272. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
 
 [[tool.duplication_gate.allow]]
-members = ["sysdoctor/buildlimits_collect.py", "sysdoctor/companions.py"]
-reason = "Imported unchanged from the source repository as a parity import; the repeated structure is retained until a behaviour-preserving consolidation is reviewed. Imported locations: sysdoctor/buildlimits_collect.py:166-167, sysdoctor/companions.py:120-121. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+members = ["sysdoctor/buildlimits_collect.py", "sysdoctor/companions.py", "sysdoctor/timers.py"]
+reason = "Each leaves early with its own answer when one optional reading is absent; the readings and the answers share no meaning."
 
 [[tool.duplication_gate.allow]]
 unit = "tests/test_sysdoctor_buildlimits_cache.py"
@@ -633,20 +633,24 @@ members = ["sysdoctor/lody_report.py::as_json", "sysdoctor/lody_report.py::_rest
 reason = "The row and the JSON object present the same restarts and journal gap for two readers; a shared helper would tie the row's wording to the JSON contract."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_sysdoctor_buildlimits_admission.py", "tests/test_sysdoctor_lody_scan_lines.py"]
-reason = "Both property modules open with the same test-library imports; their cases share no subject. See docs/developers-guide.md#lody-restart-test-duplication."
+members = ["tests/test_sysdoctor_buildlimits_admission.py", "tests/test_sysdoctor_lody_scan_lines.py", "tests/test_sysdoctor_timers.py"]
+reason = "These test modules open with the same test-library imports; their cases share no subject. See docs/developers-guide.md#timer-test-duplication."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_lody_lower_bound.py::test_the_property_catches_a_start_listed_without_evidence", "tests/test_sysdoctor_lody_lower_bound.py::test_a_partial_scan_lists_only_what_the_whole_scan_counts"]
 reason = "A property and the planted fault that shows it can fail run the same check on purpose."
 
 [[tool.duplication_gate.allow]]
-members = ["sysdoctor/lody_events.py::Cause", "sysdoctor/lody_kills.py::JournalGap"]
-reason = "Two unrelated enumerations; each lists its own members, which is all that they share."
+members = ["sysdoctor/lody_events.py::Cause", "sysdoctor/lody_kills.py::JournalGap", "sysdoctor/timers.py::Health"]
+reason = "Unrelated enumerations; each lists its own members, which is all that they share."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_sysdoctor_buildlimits_dashboard.py", "tests/test_sysdoctor_cargo_dashboard.py", "tests/test_sysdoctor_lody_wasm.py"]
 reason = "Each dashboard CLI test asserts its own exit contract in one line after calling main. Reviewed new exception, not part of the import baseline. Locations: tests/test_sysdoctor_buildlimits_dashboard.py::test_json_includes_the_same_buildlimits_snapshot_as_the_assessments, tests/test_sysdoctor_cargo_dashboard.py::test_json_retains_structured_cargo_snapshot, tests/test_sysdoctor_lody_wasm.py::test_the_printed_dashboard_names_an_unreadable_map. Follow-up: docs/developers-guide.md#import-duplication-follow-up."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_timer_behaviour.py::host", "tests/test_sysdoctor_lody_behaviour.py::host"]
+reason = "Each stands in for the host behind a whole dashboard run and stubs the rows it does not test; the commands they answer and the state they hold differ. See docs/developers-guide.md#timer-test-duplication."
 
 # Skylos treats test-classified paths as entry points, so Vulture supplies
 # dead-helper detection there. Names collected by pytest are entry points;

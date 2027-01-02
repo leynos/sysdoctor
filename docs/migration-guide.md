@@ -104,3 +104,10 @@ logs that found none. Without a log for today the row says
 `no restart seen today; Lody logs only partly read`; neither gives the day's
 count, so do not read them as zero. Update anything that matches the old row
 text. See [Lody instance](users-guide.md#lody-instance).
+
+## Timer rows
+
+The dashboard gains the `Scratch sweep` and `uv cache prune` rows after
+`Cleanup activity`, and `assessments` in `sysdoctor --json` gains the same two
+keys. A host without the timers shows `Not installed`. See
+[Scratch sweep and uv cache prune](users-guide.md#scratch-sweep-and-uv-cache-prune).

@@ -3,6 +3,33 @@
 Each vector is complete: nothing in it comes from the host or the caller.
 """
 
+CLEANUP_RECORDS = 60
+CLEANUP_JOURNAL = [
+    "journalctl",
+    "--user",
+    "-u",
+    "rust-cleanup.service",
+    "--no-pager",
+    "-n",
+    str(CLEANUP_RECORDS),
+    "-o",
+    "json",
+]
+# The sweep ends each run with one summary line, which also tells a dry run.
+SWEEP_JOURNAL = [
+    "journalctl",
+    "--user",
+    "-u",
+    "stale-scratch-sweep.service",
+    "--grep",
+    "^(would remove|removed) [0-9]+ directories, about ",
+    "--no-pager",
+    "-n",
+    "20",
+    "-o",
+    "json",
+    "--output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID",
+]
 # Records of one OOM read; a full result may have dropped older ones.
 LODY_OOM_RECORDS = 2000
 # Indexed fields only: "--grep" reads every message the manager wrote, which

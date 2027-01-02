@@ -141,6 +141,38 @@ clock at each end of its sample window; the later reading is the observation's
 whether the window is evidence of a kill. The result goes into
 `DashboardInputs.lody`, which `lody_rows` renders with `lody_report.render`.
 
+## Timer rows
+
+The `Scratch sweep` and `uv cache prune` rows come from four modules, split by
+what each may touch:
+
+- `host.py` reads the systemd property strings. `timer_units(units, stem)`
+  translates every probed unit's properties, for the name that a `.service` and
+  a `.timer` share, into a `timers.Service` and a `timers.Timer`, with `None`
+  for a unit that was not returned. It judges nothing and words nothing.
+- `timers.py` is pure and imports no adapter. `assess` returns an `Assessment`:
+  `UNAVAILABLE` when either unit was not returned; `NOT_INSTALLED` when both
+  are not found; `WARNING` with typed reasons, for a unit that is not loaded, a
+  timer that is inactive or not enabled, or an unsuccessful service; `RUNNING`;
+  `NO_RUN` without an exit time; and `HEALTHY` after a finished run.
+  `has_succeeded` says whether a loaded service's finished run succeeded.
+  `last_run` picks the summary that carries the service's invocation identifier
+  and returns it as a `SweepRun`, or an `Unknown` reason.
+- `timer_journal.py` reads the sweep's summaries through a
+  `journal.JournalReader` that tests supply, and alone knows the journal's
+  field names and the summary's wording. A property test holds its parser to
+  the read's own `--grep` filter, in `command_journals.py`.
+- `timer_report.py` holds every word of the rows. `timer_rows`, which `rows`
+  calls, assesses both timers and, when the sweep's run succeeded, adds its run
+  mode.
+
+The values carry the manager's own words beside what they mean, for the report
+to print; no rule in `timers.py` reads them. `cleanup_health`, in `host.py`,
+predates this split and still judges and words the rust-cleanup row itself.
+
+`journal.py` holds the `JournalReader` type and the one reader of a JSON
+journal record, and `units.timestamp` reads a unit's printed time.
+
 ## Lody restart reporting
 
 Design section [6.1](design-doc.md#61-lody-memory) says what the row means. The
@@ -168,7 +200,8 @@ modules split by what they may touch:
   within byte, line and time caps, on the clock it is given; the time cap
   covers the listing too.
 - `lody_journal.py` makes the journal reads through an injected `JournalReader`,
-  and alone knows the journal's field names and message texts.
+  reads each record with `journal.entry`, and turns it into a typed event; it
+  alone knows the message texts.
 - `lody_argv.py` says from a process's arguments whether it is the worker. It is
   pure; `lody_worker.py` does the procfs reads and asks it.
 - `lody_instance.py` observes, each step taking only the port it reads. Its
@@ -185,7 +218,8 @@ modules split by what they may touch:
 the indexing probe and the OOM reads: it returns the records, an empty string
 when nothing matched, or `None` when the probe failed.
 
-`tests/features/lody_instance.feature` runs the whole command over fixtures.
+`tests/features/lody_instance.feature` runs the whole command over fixtures, as
+`tests/features/timer_rows.feature` does for the timer rows.
 
 ## Static analysis exceptions
 
@@ -195,9 +229,10 @@ carries a narrow `# ruff: ignore[...]` directive that says why. Widening an
 allowlist is a reviewed change, not an incidental edit. Tests that start a
 process carry the same style of annotation.
 
-The owner journal allowlist in `command.py` accepts `LODY_OOM_JOURNAL` and
-`LODY_RELOAD_CHECK` from `sysdoctor/command_journals.py`. Widening it means
-changing `tests/pinned_journals.py` and the allowlist properties in
+The owner journal allowlist in `command.py` accepts `LODY_OOM_JOURNAL`,
+`LODY_RELOAD_CHECK`, `CLEANUP_JOURNAL` and `SWEEP_JOURNAL` from
+`sysdoctor/command_journals.py`. Widening it means changing
+`tests/pinned_journals.py` and the allowlist properties in
 `tests/test_sysdoctor_command_properties.py` in the same commit.
 
 Ruff ignores `DOC201` and `DOC501` in test modules, because nested fakes and
@@ -228,6 +263,17 @@ focused refactors:
 
 Run `make lint` and `make test` after each refactor. Do not replace entries
 with directory exclusions or a higher threshold.
+
+### Timer test duplication
+
+The entries that name the timer tests are reviewed exceptions of the same kind
+as the Lody ones below:
+
+- `test_sysdoctor_timers.py` opens with the same test-library imports as two
+  property modules, and their cases share no subject.
+- The `host` fixtures of `test_sysdoctor_timer_behaviour.py` and
+  `test_sysdoctor_lody_behaviour.py` each stand in for the host behind a whole
+  dashboard run. They stub different commands and hold different state.
 
 ### Lody restart test duplication
 

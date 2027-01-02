@@ -10,6 +10,7 @@ from pathlib import Path
 
 import sysdoctor.command as command_api
 import sysdoctor.procfs as procfs_api
+import sysdoctor.timers as timers_api
 
 
 def sample() -> dict:
@@ -124,6 +125,93 @@ def cleanup_health(units: dict[str, dict[str, str]]) -> str:
         f"{headline}; timer {timer.get('ActiveState', '?')}/"
         f"{timer.get('SubState', '?')}; {_cleanup_detail(service, running=running)}; "
         f"last timer trigger {timer.get('LastTriggerUSec') or 'never'}"
+    )
+
+
+_LOADS = {"loaded": timers_api.Load.LOADED, "not-found": timers_api.Load.NOT_FOUND}
+_AUTOSTARTS = {
+    "enabled": timers_api.Autostart.PERSISTENT,
+    "enabled-runtime": timers_api.Autostart.UNTIL_REBOOT,
+}
+
+
+def _timer_service(unit: dict[str, str]) -> timers_api.Service:
+    """Translate a oneshot service's properties.
+
+    Returns
+    -------
+    sysdoctor.timers.Service
+        The service as plain values.
+    """
+    activity = timers_api.Activity.IDLE
+    if unit.get("ActiveState") == "failed":
+        activity = timers_api.Activity.FAILED
+    elif _is_running(unit):
+        activity = timers_api.Activity.RUNNING
+    return timers_api.Service(
+        load=_LOADS.get(unit.get("LoadState", ""), timers_api.Load.OTHER),
+        activity=activity,
+        has_success_result=unit.get("Result") == "success",
+        has_zero_exit=unit.get("ExecMainStatus") == "0",
+        invocation=unit.get("InvocationID", ""),
+        load_word=unit.get("LoadState"),
+        state_word=unit.get("ActiveState"),
+        result_word=unit.get("Result"),
+        exit_word=unit.get("ExecMainStatus"),
+        started=unit.get("ExecMainStartTimestamp"),
+        finished=unit.get("ExecMainExitTimestamp"),
+    )
+
+
+def _timer(unit: dict[str, str]) -> timers_api.Timer:
+    """Translate a timer's properties.
+
+    Returns
+    -------
+    sysdoctor.timers.Timer
+        The timer as plain values.
+    """
+    return timers_api.Timer(
+        load=_LOADS.get(unit.get("LoadState", ""), timers_api.Load.OTHER),
+        is_active=unit.get("ActiveState") == "active",
+        autostart=_AUTOSTARTS.get(
+            unit.get("UnitFileState", ""), timers_api.Autostart.OFF
+        ),
+        load_word=unit.get("LoadState"),
+        state_word=unit.get("ActiveState"),
+        substate_word=unit.get("SubState"),
+        autostart_word=unit.get("UnitFileState"),
+        last_trigger=unit.get("LastTriggerUSec"),
+    )
+
+
+def timer_units(
+    units: dict[str, dict[str, str]], stem: str
+) -> tuple[timers_api.Service | None, timers_api.Timer | None]:
+    """Translate one user timer and its oneshot service for ``timers.assess``.
+
+    Parameters
+    ----------
+    units : dict[str, dict[str, str]]
+        Properties for every probed unit.
+    stem : str
+        The units' shared name, without ``.service`` or ``.timer``.
+
+    Returns
+    -------
+    tuple[sysdoctor.timers.Service | None, sysdoctor.timers.Timer | None]
+        The pair, with ``None`` for a unit the manager did not answer about.
+
+    Examples
+    --------
+    >>> timer_units({}, "a")
+    (None, None)
+    """
+    service = units.get(f"{stem}.service")
+    timer = units.get(f"{stem}.timer")
+    return (
+        _timer_service(service) if service else None,
+        _timer(timer) if timer else None,
     )
 
 

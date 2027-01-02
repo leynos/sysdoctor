@@ -9,7 +9,12 @@ of starting a process.
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed read-only systemd, journal and companion probes behind an exact argument allowlist.
 import sys
 
-from sysdoctor.command_journals import LODY_OOM_JOURNAL, LODY_RELOAD_CHECK
+from sysdoctor.command_journals import (
+    CLEANUP_JOURNAL,
+    LODY_OOM_JOURNAL,
+    LODY_RELOAD_CHECK,
+    SWEEP_JOURNAL,
+)
 
 CODEGRAPH_UNIT = "codegraph-engine.service"
 UNITS = (
@@ -20,17 +25,20 @@ UNITS = (
     "buildlimits-compilers.slice",
     "rust-cleanup.service",
     "rust-cleanup.timer",
+    "stale-scratch-sweep.service",
+    "stale-scratch-sweep.timer",
+    "uv-cache-prune.service",
+    "uv-cache-prune.timer",
 )
 SERVICE_PROPERTIES = (
     "Id,ActiveState,SubState,LoadState,MainPID,ControlGroup,MemoryCurrent,"
     "MemoryHigh,MemoryMax,MemorySwapCurrent,TasksCurrent,TasksMax,"
     "ExecMainStartTimestamp,ExecMainExitTimestamp,ExecMainCode,ExecMainStatus,"
-    "Result,UnitFileState,LastTriggerUSec,NextElapseUSecRealtime"
+    "Result,UnitFileState,LastTriggerUSec,NextElapseUSecRealtime,InvocationID"
 )
 LODY_READING_LIMIT = 2000
 INDEXING_RECORDS = 30
 INDEXING_WINDOW = "-5min"
-CLEANUP_RECORDS = 60
 COMPANION_MODULES = frozenset({
     "sysdoctor.buildlimits_cli",
     "sysdoctor.cargo_cache",
@@ -68,17 +76,6 @@ LODY_JOURNAL_TAIL = [
     "-o",
     "json",
     "--output-fields=MESSAGE",
-]
-CLEANUP_JOURNAL = [
-    "journalctl",
-    "--user",
-    "-u",
-    "rust-cleanup.service",
-    "--no-pager",
-    "-n",
-    str(CLEANUP_RECORDS),
-    "-o",
-    "json",
 ]
 
 
@@ -264,14 +261,15 @@ def _is_owner_journal(argv: list[str]) -> bool:
     Returns
     -------
     bool
-        Whether the vector is a Lody journal read or the cleanup read.
+        Whether the vector is a Lody, cleanup or sweep journal read.
     """
     if argv[:2] != ["journalctl", "--user"]:
         return False
     rest = argv[2:]
     if rest[:1] == [LODY_JOURNAL_MARKER]:
         return _is_lody_journal(rest[1:])
-    return argv in (CLEANUP_JOURNAL, LODY_OOM_JOURNAL, LODY_RELOAD_CHECK)
+    vectors = (CLEANUP_JOURNAL, SWEEP_JOURNAL, LODY_OOM_JOURNAL, LODY_RELOAD_CHECK)
+    return argv in vectors
 
 
 def _is_lody_journal(rest: list[str]) -> bool:

@@ -139,6 +139,13 @@ def test_the_dashboard_places_every_lody_row_straight_after_the_host_rows(
         "moving the Lody rows back to the bottom would split this group"
     )
     assert labels[-2:] == ["Disk /", "Pressure metrics"], "disk and pressure close"
+    after = labels.index("Cleanup activity") + 1
+    assert labels[after : after + 2] == ["Scratch sweep", "uv cache prune"], (
+        "the timer rows reach the table and JSON beside the other cleanup"
+    )
+    assert dict(rows)["uv cache prune"].startswith("Unavailable: "), (
+        "with no unit properties the row says so"
+    )
     assert dict(rows)["Lody log signals"] == "signals", "the probe feeds its row"
     assert lody is _INSTANCE, "the observation comes with the rows"
 
