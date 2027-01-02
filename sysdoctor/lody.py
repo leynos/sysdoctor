@@ -11,7 +11,6 @@ unavailable; it never infers a size from a peak.
 """
 
 import datetime as dt
-import itertools
 import json
 import operator
 import re
@@ -21,15 +20,11 @@ from pathlib import Path
 import sysdoctor.command as command_api
 import sysdoctor.lody_logs as logs_api
 import sysdoctor.lody_report as report_api
+import sysdoctor.lody_wasm as wasm_api
 import sysdoctor.lody_worker as worker_api
 import sysdoctor.log_stamps as stamps_api
 
 LODY_WARN_MIB = 3584
-WASM_LIMIT_MIB = 4096
-# Isolated writable-plus-guard spans cover 8 GiB. Adjacent inaccessible
-# reservations can coalesce in procfs, producing the observed 10 GiB span.
-WASM_RESERVATIONS_MIB = (8192, 10240)
-WASM_RESERVATION_TOLERANCE_MIB = 4
 LODY_READING = re.compile(
     r"\[event-loop\] .*fired (?P<lag>\d+)ms late .*rss=(?P<rss>\d+)MiB "
     r"heapUsed=(?P<heap>\d+)MiB heapLimit=(?P<limit>\d+)MiB .*"
@@ -65,117 +60,6 @@ def _lody_readings(output: str) -> list[tuple[float, dict[str, int]]]:
     return sorted(readings, key=operator.itemgetter(0))
 
 
-def _map_spans(lines: list[str]) -> list[tuple[int, int, str]]:
-    """Parse map ranges and join adjacent ranges with the same access mode.
-
-    Parameters
-    ----------
-    lines : list[str]
-        Lines from a process's address-space map.
-
-    Returns
-    -------
-    list[tuple[int, int, str]]
-        Start, end and access mode for each contiguous span.
-    """
-    spans: list[tuple[int, int, str]] = []
-    for line in lines:
-        fields = line.split()
-        try:
-            start, _separator, end = fields[0].partition("-")
-            span = (int(start, 16), int(end, 16), fields[1])
-        except IndexError, ValueError:
-            continue
-        # The kernel may list adjacent ranges separately after memory grows.
-        join_key = (spans[-1][1], spans[-1][2]) if spans else None
-        if join_key == (span[0], span[2]):
-            spans[-1] = (spans[-1][0], span[1], span[2])
-        else:
-            spans.append(span)
-    return spans
-
-
-def _is_wasm_reservation(
-    writable: tuple[int, int, str],
-    guard: tuple[int, int, str],
-) -> bool:
-    """Recognize the observed writable span followed by its reserved guard.
-
-    Parameters
-    ----------
-    writable : tuple[int, int, str]
-        Span that the runtime can write.
-    guard : tuple[int, int, str]
-        Span immediately after it.
-
-    Returns
-    -------
-    bool
-        Whether the pair matches one of the observed reservation layouts.
-    """
-    base, top, mode = writable
-    gap, limit, gap_mode = guard
-    return (
-        mode == "rw-p"
-        and gap_mode == "---p"
-        and top == gap
-        and any(
-            abs(((limit - base) >> 20) - reservation) <= WASM_RESERVATION_TOLERANCE_MIB
-            for reservation in WASM_RESERVATIONS_MIB
-        )
-    )
-
-
-def _wasm_memories(pid: str, proc_root: Path) -> list[int]:
-    """Measure a process's WebAssembly memories from its address-space map.
-
-    Parameters
-    ----------
-    pid : str
-        Process identifier whose map is read.
-    proc_root : Path
-        Directory containing the process's address-space map.
-
-    Returns
-    -------
-    list[int]
-        Accessible size of each memory in MiB, largest first. The list is
-        empty when the map cannot be read or shows no such reservation.
-    """
-    try:
-        lines = (proc_root / pid / "maps").read_text(errors="replace").splitlines()
-    except OSError:
-        return []
-    spans = _map_spans(lines)
-    sizes = [
-        (writable[1] - writable[0]) >> 20
-        for writable, guard in itertools.pairwise(spans)
-        if _is_wasm_reservation(writable, guard)
-    ]
-    return sorted(sizes, reverse=True)
-
-
-def _wasm_summary(sizes: list[int]) -> str:
-    """Describe measured WebAssembly memories, largest first.
-
-    Parameters
-    ----------
-    sizes : list[int]
-        Accessible memory sizes in MiB, largest first.
-
-    Returns
-    -------
-    str
-        The largest memory against the 32-bit limit, then any others.
-    """
-    largest, *others = sizes
-    summary = (
-        f"WASM heap {largest}/{WASM_LIMIT_MIB} MiB "
-        f"({100 * largest / WASM_LIMIT_MIB:.0f}%)"
-    )
-    return f"{summary}, other WASM {sum(others)} MiB" if sum(others) else summary
-
-
 def _peak_external(readings: list[tuple[float, dict[str, int]]]) -> int:
     """Return the highest non-ArrayBuffer external figure, or zero.
 
@@ -190,24 +74,30 @@ def _peak_external(readings: list[tuple[float, dict[str, int]]]) -> int:
     )
 
 
-def _measured(wasm: list[int], readings: list[tuple[float, dict[str, int]]]) -> str:
-    """Render any near-limit warning and the measured WASM heap.
+def _measured(
+    wasm: wasm_api.WasmMap, readings: list[tuple[float, dict[str, int]]]
+) -> str:
+    """Render any near-limit warning and what the address-space map showed.
 
     Returns
     -------
     str
-        The text that leads a Lody memory row, empty when nothing is known.
+        The text that leads a Lody memory row: the measured heap, or why the
+        map could not be read. Empty when a readable map shows no reservation
+        and nothing is near the limit.
     """
+    size = wasm.sizes[0] if wasm.sizes else _peak_external(readings)
     warning = (
         f"WARNING: near the 4 GiB WASM limit (warns at {LODY_WARN_MIB} MiB); "
-        if (wasm[0] if wasm else _peak_external(readings)) >= LODY_WARN_MIB
+        if size >= LODY_WARN_MIB
         else ""
     )
-    return f"{warning}{_wasm_summary(wasm)}; " if wasm else warning
+    note = wasm_api.describe(wasm)
+    return f"{warning}{note}; " if note else warning
 
 
 def _lody_memory_row(
-    wasm: list[int],
+    wasm: wasm_api.WasmMap,
     readings: list[tuple[float, dict[str, int]]],
     *,
     failed: bool,
@@ -217,8 +107,8 @@ def _lody_memory_row(
 
     Parameters
     ----------
-    wasm : list[int]
-        Measured WebAssembly memory sizes in MiB, largest first.
+    wasm : wasm_api.WasmMap
+        The observation of the process's address-space map.
     readings : list[tuple[float, dict[str, int]]]
         Event-loop readings, oldest first.
     failed : bool
@@ -295,7 +185,7 @@ def _runner_row(worker: worker_api.Worker, proc_root: Path) -> str:
         The worker's PIDs, its WASM heap and its attributed log readings.
     """
     pid = str(worker.pid)
-    wasm = _wasm_memories(pid, proc_root)
+    wasm = wasm_api.read_map(pid, proc_root)
     started = worker_api.start_time(pid, proc_root)
     prefix = f"worker PID {pid} under runner PID {worker.runner}; "
     if started is None:
@@ -329,7 +219,7 @@ def _journal_row(pid: str, timeout: float, proc_root: Path) -> str:
     str
         The daemon's WASM heap and its journal readings.
     """
-    wasm = _wasm_memories(pid, proc_root)
+    wasm = wasm_api.read_map(pid, proc_root)
     code, output, complained = command_api.run_probe(
         [
             "journalctl",
@@ -380,8 +270,9 @@ def lody_memory(
         The current WASM size, measured from the address-space map, followed
         by the latest log reading and its age. Lody logs these only when its
         event loop lags, so a reading can be old. Non-ArrayBuffer external
-        memory stands in for the WASM size when the map shows none. WASM memory
-        never shrinks, so its current size is also its high-water mark.
+        memory stands in for the WASM size when the map shows none, or when the
+        map cannot be read, which the row then says. WASM memory never shrinks, so
+        its current size is also its high-water mark.
     """
     pid = unit.get("MainPID", "")
     if unit.get("ActiveState") != "active":

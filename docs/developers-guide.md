@@ -43,6 +43,12 @@ not depend on the module that runs subprocesses. `read_admission` returns
 list with an unreadable entry or a length other than `held`, or a queue record
 without its `request` identifier, leaves the count unknown, never smaller.
 
+`sysdoctor/lody_wasm.py` was split from `sysdoctor/lody.py` for the same
+400-line limit. It owns the reading of a process's address-space map:
+`read_map` returns a `WasmMap` holding either the WebAssembly memory `sizes`
+or, in `unavailable`, why the map could not be read. It is the only entry point
+for the map, and `lody.py` and the tests use it.
+
 The runtime uses only the Python standard library. Hypothesis supplies the
 property tests and Syrupy preserves the build-limits report snapshot. Tests
 remain under top-level `tests/` and import the package, not a directory of
@@ -62,8 +68,16 @@ vector in `sysdoctor`.
 
 Use `pytest-bdd` for behaviour that an operator would describe as a scenario,
 such as what a command reports for a given host state. Feature files live in
-`tests/features/`, and their steps in a `test_*_behaviour.py` module in
-`tests/`. Unit and property tests remain plain `pytest` and Hypothesis.
+`tests/features/`. A feature's own steps live in its `test_*_behaviour.py`
+module; steps that features share live in `tests/steps/`. Unit and property
+tests remain plain `pytest` and Hypothesis.
+
+Steps that run the installed `sysdoctor` command live in
+`tests/steps/command_steps.py`; its module docstring says how to load them. The
+command runs with stubbed host commands and a fixture process table:
+`tests/steps/procfs_redirect/sitecustomize.py`, put on `PYTHONPATH`, points
+every `pathlib` path under `/proc` at that table, in the command and in the
+companions it starts. Nothing in the package exists for this.
 
 - Bound every loop and sample a bounded number of Hypothesis examples. The
   suite is run under a memory cap in constrained environments, for example
@@ -199,7 +213,10 @@ family is recorded in `tool.duplication_gate.allow` with a reason, the imported
 locations, and a link to this section.
 
 Treat these entries as an import baseline, not as permission to add
-duplication. Reduce the baseline in focused refactors:
+duplication. An exception recorded after the import is not part of that
+baseline: its reason says that it was reviewed as new, as for the exit
+assertion that the dashboard command-line tests share. Reduce the baseline in
+focused refactors:
 
 - Consolidate the companion snapshot fixtures shared by the cache, write, and
   probe tests, keeping each contract's assertions visible in its test.
