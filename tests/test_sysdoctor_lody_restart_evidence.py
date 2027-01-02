@@ -3,7 +3,9 @@
 Kill evidence comes from the cgroup counter and the unit journal; restarts
 come from Lody's logs. Each can be missing without the others. A day's log on a
 busy host is larger than the budget the other rows read, so the restart scan
-streams the whole of it and stops only at its own caps.
+streams the whole of it and stops only at its own caps. At its failure limit
+Lody's runner writes an exit as a ``Fatal:`` line in place of a retry, and may
+write the same line again while it stays stopped.
 """
 
 import dataclasses
@@ -17,6 +19,7 @@ import pytest
 from test_sysdoctor_lody_instance import (
     CRASH,
     NOW,
+    SPAWNED,
     STARTED,
     UNIT,
     _journal,
@@ -285,3 +288,65 @@ def test_the_day_starts_where_the_observation_says(
     sources = dataclasses.replace(sources, logs=logs)
     observed = instance_api.observe(UNIT, 3, sources, instance_api.Moment(NOW))
     assert "(0 restarts today)" in report_api.render(observed), observed
+
+
+NOON = _utc(8, 11, 0)
+LOOP = (
+    "[daemon-runner] Fatal: CLI failed 10 times within 5 minutes: "
+    "Worker crashed with exit code {}"
+)
+HEAP_LOOP = (
+    "[daemon-runner] Fatal: CLI exhausted its V8 heap 2 times within 30 minutes: "
+    "Worker exhausted its V8 heap"
+)
+
+
+@pytest.mark.parametrize(
+    ("messages", "counted"),
+    [
+        pytest.param((LOOP.format("1"),), ["exit code 1"], id="crash-limit"),
+        pytest.param((LOOP.format("signal"),), ["signal"], id="by-signal"),
+        pytest.param((HEAP_LOOP,), ["V8 heap exhausted"], id="heap-limit"),
+        pytest.param(
+            (CRASH.format("1"), SPAWNED, LOOP.format("1")),
+            ["exit code 1", "exit code 1"],
+            id="the-last-of-a-loop",
+        ),
+        pytest.param(
+            (LOOP.format("1"), LOOP.format("1")), ["exit code 1"], id="logged-again"
+        ),
+        pytest.param(
+            (HEAP_LOOP, SPAWNED, STARTED, HEAP_LOOP),
+            ["V8 heap exhausted", "V8 heap exhausted"],
+            id="twice-with-a-recovery-between",
+        ),
+        pytest.param(
+            (
+                (
+                    "[daemon-runner] Fatal: CLI failed 10 times within 5 minutes: "
+                    "Launch preparation failed: no space"
+                ),
+            ),
+            [],
+            id="no-worker-exited",
+        ),
+        pytest.param(
+            ("[agent] " + LOOP.format("1"),), [], id="quoted-in-another-message"
+        ),
+    ],
+)
+def test_the_exit_that_reaches_the_failure_limit_counts_once(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    messages: tuple[str, ...],
+    counted: list[str],
+) -> None:
+    """Each fatal exit is one restart with its cause, however often logged."""
+    _logs(
+        tmp_path,
+        *(_line(NOON + 10 * number, text) for number, text in enumerate(messages)),
+    )
+    _journal(monkeypatch)
+    observed = _observe(_tree(tmp_path))
+    restarts = report_api.as_json(observed)["worker"]["restarts"]
+    assert [item["cause"] for item in restarts] == counted, report_api.render(observed)

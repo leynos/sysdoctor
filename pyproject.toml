@@ -637,6 +637,10 @@ members = ["tests/test_sysdoctor_buildlimits_admission.py", "tests/test_sysdocto
 reason = "Both property modules open with the same test-library imports; their cases share no subject. See docs/developers-guide.md#lody-restart-test-duplication."
 
 [[tool.duplication_gate.allow]]
+members = ["tests/test_sysdoctor_lody_lower_bound.py::test_the_property_catches_a_start_listed_without_evidence", "tests/test_sysdoctor_lody_lower_bound.py::test_a_partial_scan_lists_only_what_the_whole_scan_counts"]
+reason = "A property and the planted fault that shows it can fail run the same check on purpose."
+
+[[tool.duplication_gate.allow]]
 members = ["sysdoctor/lody_events.py::Cause", "sysdoctor/lody_kills.py::JournalGap"]
 reason = "Two unrelated enumerations; each lists its own members, which is all that they share."
 

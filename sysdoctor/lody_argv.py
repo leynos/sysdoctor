@@ -5,11 +5,14 @@ an argument list and reads nothing. ``lody_worker`` finds the processes.
 """
 
 import itertools
+import re
 from pathlib import Path
 
 WORKER_ARGUMENT = "start"
 # Where the managed daemon installs each release of the CLI, one directory each.
-MANAGED_PAYLOADS = (".lody", "daemon-managed", "payloads")
+MANAGED_PAYLOADS = ("daemon-managed", "payloads")
+# Lody names each payload's directory by the SHA-256 of what it holds.
+PAYLOAD_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 def _is_lody_cli(script: str) -> bool:
@@ -24,7 +27,9 @@ def _is_lody_cli(script: str) -> bool:
     parts = Path(script).parts
     if parts[-1:] == ("lody",) or parts[-3:] == ("lody", "dist", "index.js"):
         return True
-    return parts[-1:] == ("index.js",) and parts[-5:-2] == MANAGED_PAYLOADS
+    if parts[-1:] != ("index.js",) or parts[-4:-2] != MANAGED_PAYLOADS:
+        return False
+    return PAYLOAD_DIGEST.fullmatch(parts[-2]) is not None
 
 
 def is_worker_argv(argv: list[str]) -> bool:

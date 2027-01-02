@@ -225,7 +225,9 @@ Every worker start after the daemon's first counts as a restart, once, whether
 or not a crash or a request explains it. A restart is dated by the crash; a
 crash whose replacement has not started yet already counts. The same holds for
 a remote restart, so a crash of its replacement is a second restart. The runner
-may log one retry several times, and it counts once. The line forms are those
+may log one retry several times, and it counts once. When an exit reaches the
+runner's failure limit, the runner logs `Fatal:` instead of a retry; that exit
+counts too, once however often the line is repeated. The line forms are those
 of Lody 0.122.0.
 
 A cause is one of:
@@ -268,18 +270,21 @@ latest of those seen, and newer restarts may be missing. A lower bound is
 certain: when the logs were only partly read, neither a crash nor a worker
 start is counted until an earlier line of today, other than a spawn line, has
 been read, because the runner may repeat a crash report long after the crash. A
-remote restart request still counts. The price is that the day's first crash is
-then not counted if nothing earlier from today was read, even at noon. The row
-says that the logs were only partly read, for example
-`no restart seen today; Lody logs only partly read`. One case is accepted even
-when every log was read. Only logs written since an hour before midnight are
-read. If the worker crashed before then, its log may since have been rotated.
-The runner may then publish that crash again after midnight, with no
-replacement in between, for example because the machine slept. The restart is
-listed today, at the time of that line. The replacement follows that line; only
-the crash is older. `restarts today unavailable` means that no log written
-today could be read, for example because the log directory is missing or
-nothing has been written since midnight.
+remote restart request still counts. A start that no line explains also needs
+an earlier worker of the present daemon to have been seen, since an unread log
+may show that the daemon itself had just begun. Each restart listed then is a
+real one, though an unread line may have given it an earlier time or another
+cause. The price is that the day's first crash is then not counted if nothing
+earlier from today was read, even at noon. The row says that the logs were only
+partly read, for example `no restart seen today; Lody logs only partly read`.
+One case is accepted even when every log was read. Only logs written since an
+hour before midnight are read. If the worker crashed before then, its log may
+since have been rotated. The runner may then publish that crash again after
+midnight, with no replacement in between, for example because the machine
+slept. The restart is listed today, at the time of that line. The replacement
+follows that line; only the crash is older. `restarts today unavailable` means
+that no log written today could be read, for example because the log directory
+is missing or nothing has been written since midnight.
 
 In `--json`, `lody.daemon_started` is the daemon start that the row shows. It
 and `lody.worker.started` are ISO 8601 times. `lody.oom_journal_gap` is `null`

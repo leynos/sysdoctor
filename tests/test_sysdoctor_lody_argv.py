@@ -5,7 +5,9 @@ import pytest
 import sysdoctor.lody_argv as argv_api
 
 PACKAGED = "/home/o/lib/node_modules/lody/dist/index.js"
-PAYLOAD = "/home/o/.lody/daemon-managed/payloads/0f0f/index.js"
+DIGEST = "0f" * 32
+MANAGED = f"daemon-managed/payloads/{DIGEST}/index.js"
+PAYLOAD = f"/home/o/.lody/{MANAGED}"
 
 
 @pytest.mark.parametrize(
@@ -14,6 +16,21 @@ PAYLOAD = "/home/o/.lody/daemon-managed/payloads/0f0f/index.js"
         (["node", "/usr/bin/lody", "start"], True),
         (["node", "--flag", PACKAGED, "start", "--quiet"], True),
         (["node", PAYLOAD, "start"], True),
+        (["node", f"/home/o/.lody-oss/{MANAGED}", "start"], True),
+        (["node", f"/srv/lody-data/{MANAGED}", "start"], True),
+        (["node", f"/srv/daemon-managed/{DIGEST}/index.js", "start"], False),
+        (
+            ["node", f"/srv/daemon-managed/payloads/{DIGEST}/dist/index.js", "start"],
+            False,
+        ),
+        (["node", f"/srv/payloads/{DIGEST}/index.js", "start"], False),
+        (["node", "/srv/daemon-managed/payloads/0f0f/index.js", "start"], False),
+        (
+            ["node", f"/srv/daemon-managed/payloads/{'0F' * 32}/index.js", "start"],
+            False,
+        ),
+        (["node", f"/srv/daemon-managed/payloads/{DIGEST}0/index.js", "start"], False),
+        (["node", "/srv/other/index.js", "start", PAYLOAD], False),
         (["node", PACKAGED, "daemon-runner"], False),
         (["node", PACKAGED, "--start"], False),
         (["node", "/srv/other/index.js", "start"], False),
@@ -26,6 +43,15 @@ PAYLOAD = "/home/o/.lody/daemon-managed/payloads/0f0f/index.js"
         "command",
         "packaged-with-flags",
         "managed-payload",
+        "open-source-profile",
+        "data-directory-override",
+        "no-payloads-directory",
+        "one-directory-too-deep",
+        "not-under-daemon-managed",
+        "short-digest",
+        "upper-case-digest",
+        "long-digest",
+        "only-a-later-argument",
         "the-runner",
         "another-argument",
         "another-index",

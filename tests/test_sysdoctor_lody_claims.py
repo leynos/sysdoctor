@@ -48,7 +48,7 @@ __all__ = ["fixed_clock", "restored_zone"]
 pytestmark = pytest.mark.usefixtures(fixed_clock.__name__)
 
 NODE = "/opt/node/bin/node"
-PAYLOAD = "/home/o/.lody/daemon-managed/payloads/0f0f/index.js"
+PAYLOAD = f"/home/o/.lody/daemon-managed/payloads/{'0f' * 32}/index.js"
 PACKAGED = "/home/o/lib/node_modules/lody/dist/index.js"
 # 10:00 on the present day in the zone under test, and the same moment in UTC.
 TODAY_TEXT = "Tue 2026-12-08 10:00:00 CET"

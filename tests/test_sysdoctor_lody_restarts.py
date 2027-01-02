@@ -8,6 +8,7 @@ import pytest
 
 import sysdoctor.lody_events as events_api
 import sysdoctor.lody_kills as kills_api
+import sysdoctor.lody_oom as oom_api
 import sysdoctor.lody_restarts as restarts_api
 
 if typ.TYPE_CHECKING:
@@ -266,16 +267,16 @@ def test_the_launch_window_includes_its_edge(gap: float, *, expected: bool) -> N
 @pytest.mark.parametrize(
     ("offset", "cause"),
     [
-        pytest.param(-restarts_api.OOM_LAG_SECONDS, "OOM_KILL", id="lag-edge"),
-        pytest.param(-restarts_api.OOM_LAG_SECONDS - 0.5, "SIGNAL", id="past-lag"),
-        pytest.param(restarts_api.OOM_LEAD_SECONDS, "OOM_KILL", id="lead-edge"),
-        pytest.param(restarts_api.OOM_LEAD_SECONDS + 0.5, "SIGNAL", id="past-lead"),
+        pytest.param(-oom_api.OOM_LAG_SECONDS, "OOM_KILL", id="lag-edge"),
+        pytest.param(-oom_api.OOM_LAG_SECONDS - 0.5, "SIGNAL", id="past-lag"),
+        pytest.param(oom_api.OOM_LEAD_SECONDS, "OOM_KILL", id="lead-edge"),
+        pytest.param(oom_api.OOM_LEAD_SECONDS + 0.5, "SIGNAL", id="past-lead"),
     ],
 )
 def test_a_kill_explains_a_crash_up_to_each_edge(offset: float, cause: str) -> None:
     """``offset`` is how long after the journalled kill the crash was logged."""
     crash = restarts_api.Restart(100.0 + offset, events_api.Cause.SIGNAL)
-    evidence = restarts_api.OomEvidence(kills=(100.0,))
-    (labelled,) = restarts_api.attribute([crash], evidence)
+    evidence = oom_api.OomEvidence(kills=(100.0,))
+    (labelled,) = oom_api.attribute([crash], evidence)
     assert isinstance(labelled.cause, events_api.Cause), labelled
     assert labelled.cause.name == cause, offset

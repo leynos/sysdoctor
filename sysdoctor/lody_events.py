@@ -81,6 +81,18 @@ class RetryPublished:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class FatalPublished:
+    """The runner stopped replacing its worker, at the exit that tripped a limit.
+
+    It writes this in place of that exit's retry, and may write it again while
+    it stays stopped.
+    """
+
+    at: float
+    cause: ExitCause
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class RestartRequested:
     """A worker asked the runner to replace it."""
 
@@ -93,5 +105,6 @@ type Event = (
     | WorkerStarted
     | HeapRestartAnnounced
     | RetryPublished
+    | FatalPublished
     | RestartRequested
 )

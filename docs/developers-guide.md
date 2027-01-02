@@ -133,19 +133,22 @@ Design section [6.1](design-doc.md#61-lody-memory) says what the row means. The
 modules split by what they may touch:
 
 - `lody_events.py` defines the events (`RunnerStarted`, `WorkerSpawned`,
-  `WorkerStarted`, `HeapRestartAnnounced`, `RetryPublished` and
-  `RestartRequested`) and why a worker went: a `Cause`, an `ExitStatus` or an
-  `UnrecognizedExit`.
+  `WorkerStarted`, `HeapRestartAnnounced`, `RetryPublished`, `FatalPublished`
+  and `RestartRequested`) and why a worker went: a `Cause`, an `ExitStatus` or
+  an `UnrecognizedExit`.
 - `lody_restarts.py` holds the rules over them: `find_restarts`, `read_from`,
-  `coverage`, `shown`, `infers_first_worker` and `attribute`. `lody_kills.py`
-  says which typed journal events (`OomNotice`, `Reload`) count for a unit
-  (`classify`), which notices are kills (`needs_reload_check`, `weigh_journal`,
-  `notices_no_reload_explains`) and names any `JournalGap`. Neither reads a
-  file, a clock or a log format. Test them with typed values and explicit times.
+  `coverage`, `shown` and `infers_first_worker`. `lody_oom.py` holds
+  `attribute`, which names the restarts that the OOM killer caused.
+  `lody_kills.py` says which typed journal events (`OomNotice`, `Reload`) count
+  for a unit (`classify`), which notices are kills (`needs_reload_check`,
+  `weigh_journal`, `notices_no_reload_explains`) and names any `JournalGap`.
+  Neither reads a file, a clock or a log format. Test them with typed values
+  and explicit times.
 - `lody_log_lines.py` is the only module that knows Lody's line forms.
   `read_events` turns log lines into those events. It makes no judgement about
   repeats: `lody_restarts` counts a retry once while the same cause and delay
-  are published with no spawn or start between.
+  are published with no spawn or start between, and a fatal state once while
+  its cause does not change.
 - `lody_restart_files.py` lists the logs in the directory it is given and
   decodes them as bounded lines. `lody_restart_scan.py` keeps the restart lines
   within byte, line and time caps, on the clock it is given; the time cap

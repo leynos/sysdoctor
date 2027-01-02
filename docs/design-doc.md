@@ -224,7 +224,10 @@ allowed four modules.
 When the unit's `MainPID` is the Lody supervisor, `lody_worker` resolves its
 worker: the single direct child that runs the Lody CLI with `start`, whatever
 follows. The CLI is recognized by its path: the `lody` command, the packaged
-`lody/dist/index.js`, or a managed daemon's installed payload. A complete scan
+`lody/dist/index.js`, or a managed daemon's installed payload,
+`daemon-managed/payloads/<digest>/index.js`, where the digest is 64 lower-case
+hexadecimal digits. The data directory above it is not matched, because
+`LODY_DATA_DIR` and the installation profile choose its name. A complete scan
 that finds none means that the worker is not running, and the instance row says
 so. Several candidates, or a scan that could not read or reach every entry,
 leave it unresolved: the memory row is unavailable and the instance row says
@@ -250,22 +253,30 @@ read once, from the unit's own property, and `lody_journal` reads the OOM
 journal. A kill at the exit of an announced heap restart is named with it.
 `lody_log_lines` turns Lody's log lines into typed events, and `lody_restarts`,
 which is pure, counts each exit that the runner reports, and each worker start
-that nothing explains, as one restart. A restart is dated by the crash; a crash
-whose replacement has not started yet already counts. A remote restart is dated
-the same way, at its own line, because the runner writes it after the old
-worker has gone. The worker's heap-budget announcement is one with the exit
-that follows it. A heap restart exits with status 1, so the runner reports it
-as a crash; a remote restart accepted while the worker drains makes it exit
-with the remote restart status instead, and that restart stays a
-`remote restart`. The runner publishes a waiting retry again, when its runtime
-probe gives up or its delay runs out, in whatever phase it is then in. So the
-same crash report with no spawn or start since is the same exit; a replacement
-that dies without a banner has its own spawn line, and counts. Without a log
-written today the restarts are unknown. A partial scan gives a lower bound,
-which must be certain. There, neither a crash report nor a start that no exit
-line reports is counted until an earlier line of today has been read, though it
-still explains what follows. The runner may publish a waiting crash again while
-its retry timer pends, and a timer has no latest time to fire: after the
+that nothing explains, as one restart. At its failure limit the runner writes
+the exit as a `Fatal:` line in place of a retry line; that counts as the same
+restart would, once until a worker or a runner is next seen, because the runner
+may log one fatal state again. A restart is dated by the crash; a crash whose
+replacement has not started yet already counts. A remote restart is dated the
+same way, at its own line, because the runner writes it after the old worker
+has gone. The worker's heap-budget announcement is one with the exit that
+follows it. A heap restart exits with status 1, so the runner reports it as a
+crash; a remote restart accepted while the worker drains makes it exit with the
+remote restart status instead, and that restart stays a `remote restart`. The
+runner publishes a waiting retry again, when its runtime probe gives up or its
+delay runs out, in whatever phase it is then in. So the same crash report with
+no spawn or start since is the same exit; a replacement that dies without a
+banner has its own spawn line, and counts. Without a log written today the
+restarts are unknown. A partial scan gives a lower bound, which must be
+certain. There, neither a crash report nor a start that no exit line reports is
+counted until an earlier line of today has been read, though it still explains
+what follows. Such a start also needs a worker of the present daemon to have
+been seen before it, by its banner or its heap announcement: otherwise an
+unread log may hold the runner's own start, and this is its first worker. So
+whichever lines are unread, each restart listed is a replacement that a scan of
+all of them counts. Its time and cause may differ, when the line that dates or
+explains it is among the unread. The runner may publish a waiting crash again
+while its retry timer pends, and a timer has no latest time to fire: after the
 machine sleeps it fires late. So neither the phase nor the announced delay
 dates a report. A spawn line does not count as an earlier line, because it may
 belong to the same replacement, and a restart request counts by its own line.
@@ -274,11 +285,10 @@ from today was read, even at noon; the row says that the logs were only partly
 read. A whole scan reads only logs written since an hour before midnight. It
 does not guard against a report repeated from a log rotated before then: the
 replacement still follows that report, and applying the partial-scan rule there
-would hide the day's first crash on hosts whose logs were all read.
-`lody_restarts` also attributes OOM kills from the unit journal and the rise of
-`memory.events` `oom_kill` across the dashboard's sample window. Only lines led
-by the writing component count, so quoted text in other log messages is not an
-event.
+would hide the day's first crash on hosts whose logs were all read. `lody_oom`
+attributes OOM kills from the unit journal and the rise of `memory.events`
+`oom_kill` across the dashboard's sample window. Only lines led by the writing
+component count, so quoted text in other log messages is not an event.
 
 The journal evidence is the user manager's own notice that the kernel's OOM
 killer took a process of the unit. The manager writes that notice again as each

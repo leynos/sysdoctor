@@ -21,10 +21,6 @@ if typ.TYPE_CHECKING:
 
 # A worker this close after the daemon's own start was launched with it.
 LAUNCH_SECONDS = 60.0
-# How long before a crash line the kernel's kill may be journalled, and how long
-# after it the service manager's note about that kill may still arrive.
-OOM_LEAD_SECONDS = 10.0
-OOM_LAG_SECONDS = 2.0
 # How long before midnight a planned restart may have been announced.
 ANNOUNCE_SECONDS = 3600.0
 
@@ -37,31 +33,22 @@ class Restart:
     cause: events_api.ExitCause
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class OomEvidence:
-    """What shows that the kernel's OOM killer struck.
-
-    ``kills`` are the journal's kill times. ``rose_during`` is the start and end
-    of the sample window when the cgroup's ``oom_kill`` counter rose during it.
-    """
-
-    kills: cabc.Sequence[float] = ()
-    rose_during: tuple[float, float] | None = None
-
-
 @dataclasses.dataclass(slots=True)
 class _History:
     """Follow the events in order, keeping one restart for each replacement.
 
-    ``launched`` is the daemon's start until its first worker has been seen,
-    and ``is_launching`` is set between the runner's own start and that
-    worker's. ``is_heap_announced`` is set while the worker that announced a
-    heap restart has not gone, and ``is_counted`` once the runner has reported
-    an exit whose replacement has not started yet. ``waiting`` is the cause and
-    delay of the last retry published, until another worker has been launched:
-    the runner publishes a waiting retry again, in whatever phase it is then
-    in. ``has_witness`` is set once what follows is certainly of the day being
-    counted; until then no restart is kept.
+    ``launched`` is the daemon's start, ``is_worker_seen`` is set once a worker
+    of that daemon has been seen, and ``is_launching`` is set between the
+    runner's own start and that worker's. ``is_heap_announced`` is set while
+    the worker that announced a heap restart has not gone, and ``is_counted``
+    once the runner has reported an exit whose replacement has not started yet.
+    ``waiting`` is the cause and delay of the last retry published, until
+    another worker has been launched: the runner publishes a waiting retry
+    again, in whatever phase it is then in. ``stopped`` is the cause of the
+    fatal state last reported, until a worker or a runner is next seen.
+    ``has_witness`` is set once what follows is certainly of the day being
+    counted; until then no restart is kept. ``is_partial`` says that some lines
+    may not have been read.
     """
 
     launched: float | None = None
@@ -70,21 +57,28 @@ class _History:
     is_heap_announced: bool = False
     is_counted: bool = False
     waiting: tuple[events_api.ExitCause, int | None] | None = None
+    stopped: events_api.ExitCause | None = None
+    is_partial: bool = False
+    is_worker_seen: bool = False
     found: list[Restart] = dataclasses.field(default_factory=list)
 
     def read(self, event: events_api.Event) -> None:
         """Take one event into account."""
         match event:
-            case events_api.HeapRestartAnnounced():
+            case events_api.HeapRestartAnnounced(at):
                 self.is_heap_announced = True
+                self._saw_worker(at)
             case events_api.WorkerSpawned():
-                self.waiting = None
+                self.waiting = self.stopped = None
             case events_api.RunnerStarted():
                 self.is_launching, self.is_heap_announced = True, False
-                self.is_counted, self.waiting = False, None
+                self.is_counted, self.waiting, self.stopped = False, None, None
             case events_api.WorkerStarted(at):
-                self.waiting = None
+                self.waiting = self.stopped = None
                 self._start(at)
+                self._saw_worker(at)
+            case events_api.FatalPublished(at, cause):
+                self._stopped(at, cause)
             case events_api.RetryPublished(at, cause, delay):
                 self._published(at, cause, delay)
             case events_api.RestartRequested(at):
@@ -105,6 +99,35 @@ class _History:
         self.waiting = (cause, delay)
         self._exit(at, cause)
 
+    def _stopped(self, at: float, cause: events_api.ExitCause) -> None:
+        """Count the exit that tripped a limit, once for each fatal state.
+
+        Only a new worker can trip a limit again, so the same cause with no
+        spawn or start between is the state logged again.
+        """
+        if self.stopped != cause:
+            self.stopped = cause
+            self._exit(at, cause)
+
+    def _saw_worker(self, at: float) -> None:
+        """Note a line from a worker of the present daemon."""
+        if self.launched is not None and at >= self.launched:
+            self.is_worker_seen = True
+
+    def _is_replacement(self) -> bool:
+        """Report whether a start that no report explains may be listed.
+
+        On a partial scan an unread log may hold the runner's own start, which
+        makes the next worker its first. Only a worker of the present daemon,
+        seen before, shows that this one replaced another.
+
+        Returns
+        -------
+        bool
+            Whether the scan was whole, or such a worker was seen.
+        """
+        return self.is_worker_seen or not self.is_partial
+
     def _exit(self, at: float, cause: events_api.ExitCause) -> None:
         """Count an exit that the runner reports."""
         # The runner writes these once the old worker has gone. A heap restart
@@ -123,16 +146,15 @@ class _History:
     def _start(self, at: float) -> None:
         """Count a worker start that is neither counted nor the daemon's own."""
         age = None if self.launched is None else at - self.launched
-        is_first = age is not None and 0 <= age <= LAUNCH_SECONDS
+        is_young = age is not None and 0 <= age <= LAUNCH_SECONDS
+        is_first = is_young and not self.is_worker_seen
         cause = None
         if self.is_heap_announced:
             cause = events_api.Cause.HEAP_BUDGET
         elif not (self.is_counted or self.is_launching or is_first):
             cause = events_api.Cause.UNKNOWN
-        if cause is not None:
+        if cause is not None and self._is_replacement():
             self._keep(at, cause)
-        if age is not None and age >= 0:
-            self.launched = None
         self.is_heap_announced = self.is_counted = self.is_launching = False
 
 
@@ -158,6 +180,11 @@ def find_restarts(
     line from ``since`` on, though it still explains what follows: a report may
     repeat an older one at any delay. A spawn line is no such line, as it may
     belong to the same replacement. A restart request counts by its own line.
+    There, too, a start that no report explains counts only when a worker of
+    the present daemon was seen before it.
+
+    The exit that trips a failure limit is reported as a fatal state in place
+    of a retry, and counts once until a worker or a runner is next seen.
 
     Parameters
     ----------
@@ -182,7 +209,7 @@ def find_restarts(
     >>> find_restarts([RetryPublished(5.0, ExitStatus(1), 4)], 0.0)
     [Restart(at=5.0, cause=ExitStatus(status=1))]
     """
-    history = _History(launched, has_witness=not is_partial)
+    history = _History(launched, has_witness=not is_partial, is_partial=is_partial)
     for event in sorted(events, key=operator.attrgetter("at")):
         # A restart request is written once, so its own line dates it.
         if isinstance(event, events_api.RestartRequested) and event.at >= since:
@@ -339,62 +366,3 @@ def shown(seen: Coverage, restarts: cabc.Sequence[Restart]) -> Shown:
     if seen is Coverage.PARTIAL:
         return Shown(listed, is_partial=True)
     return Shown(listed, complete=listed)
-
-
-def _was_oom(at: float, evidence: OomEvidence) -> bool:
-    """Report whether the evidence places an OOM kill at this crash.
-
-    A kill inside a window explains only a crash logged from just before the
-    window opened until the usual lead time after it closed.
-
-    Returns
-    -------
-    bool
-        Whether a journalled kill, or the window in which the counter rose, is
-        close enough to the crash.
-    """
-    kills = [(kill, kill) for kill in evidence.kills]
-    if evidence.rose_during is not None:
-        kills.append(evidence.rose_during)
-    return any(
-        first - OOM_LAG_SECONDS <= at <= last + OOM_LEAD_SECONDS
-        for first, last in kills
-    )
-
-
-def attribute(restarts: list[Restart], evidence: OomEvidence) -> list[Restart]:
-    """Relabel the crashes that the OOM killer caused.
-
-    Parameters
-    ----------
-    restarts : list[Restart]
-        Restarts as the logs describe them.
-    evidence : OomEvidence
-        Journal and cgroup evidence of kills.
-
-    Returns
-    -------
-    list[Restart]
-        The same restarts. A kill explains a crash or an unexplained start, and
-        also a planned restart that had not finished when it struck. A restart
-        that someone requested keeps its cause.
-
-    Examples
-    --------
-    >>> from sysdoctor.lody_events import Cause
-    >>> crash = Restart(105.0, Cause.SIGNAL)
-    >>> attribute([crash], OomEvidence(kills=(100.0,)))[0].cause.name
-    'OOM_KILL'
-    """
-    return [
-        Restart(
-            restart.at,
-            events_api.Cause.OOM_DURING_HEAP
-            if restart.cause is events_api.Cause.HEAP_BUDGET
-            else events_api.Cause.OOM_KILL,
-        )
-        if restart.cause is not events_api.Cause.REMOTE_RESTART
-        and _was_oom(restart.at, evidence)
-        else restart
-        for restart in restarts
-    ]

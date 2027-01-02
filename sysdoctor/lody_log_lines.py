@@ -18,6 +18,12 @@ CRASH = re.compile(
     _RUNNER + r"(?:Worker crashed with exit code (?P<code>\w{1,16})"
     r"|Worker exhausted its V8 heap); retrying(?: in (?P<delay>\d{1,9})s)?"
 )
+# The exit that trips a failure limit, written in place of its retry line.
+FATAL = re.compile(
+    _RUNNER + r"Fatal: CLI (?:failed|exhausted its V8 heap) \d{1,9} times within"
+    r" \d{1,9} minutes: (?:Worker crashed with exit code (?P<code>\w{1,16})"
+    r"|Worker exhausted its V8 heap)$"
+)
 REMOTE = re.compile(_RUNNER + r"Worker requested remote restart; respawning")
 SPAWNED = re.compile(_RUNNER + "CLI process spawned")
 LAUNCHED = re.compile(_RUNNER + r"Lody CLI v")
@@ -54,7 +60,7 @@ def is_restart_line(line: str) -> bool:
     >>> is_restart_line("2026-01-02T03:04:05.000Z [INFO] [agent] done")
     False
     """
-    patterns = (CRASH, REMOTE, *(pattern for pattern, _ in _MARKS))
+    patterns = (CRASH, FATAL, REMOTE, *(pattern for pattern, _ in _MARKS))
     return any(pattern.match(line) for pattern in patterns)
 
 
@@ -89,6 +95,8 @@ def _event(at: float, line: str) -> events_api.Event | None:
     if crash := CRASH.match(line):
         delay = int(crash["delay"]) if crash["delay"] else None
         return events_api.RetryPublished(at, _exit_cause(crash["code"]), delay)
+    if fatal := FATAL.match(line):
+        return events_api.FatalPublished(at, _exit_cause(fatal["code"]))
     return next((kind(at) for pattern, kind in _MARKS if pattern.match(line)), None)
 
 

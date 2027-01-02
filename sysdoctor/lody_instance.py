@@ -17,6 +17,7 @@ import sysdoctor.activity as activity_api
 import sysdoctor.lody_journal as journal_api
 import sysdoctor.lody_kills as kills_api
 import sysdoctor.lody_log_lines as lines_api
+import sysdoctor.lody_oom as oom_api
 import sysdoctor.lody_restart_files as files_api
 import sysdoctor.lody_restart_scan as scan_api
 import sysdoctor.lody_restarts as restarts_api
@@ -220,8 +221,8 @@ def _with_restarts(
         is_partial=seen is restarts_api.Coverage.PARTIAL,
     )
     kills, gap = read_kills() if found else ([], kills_api.JournalGap.NONE)
-    evidence = restarts_api.OomEvidence(tuple(kills), moment.rose_during)
-    shown = restarts_api.shown(seen, restarts_api.attribute(found, evidence))
+    evidence = oom_api.OomEvidence(tuple(kills), moment.rose_during)
+    shown = restarts_api.shown(seen, oom_api.attribute(found, evidence))
     return dataclasses.replace(
         instance,
         restarts=shown.listed,
