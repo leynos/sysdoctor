@@ -20,6 +20,7 @@ import sysdoctor.command as command_api
 import sysdoctor.dashboard as dashboard_api
 import sysdoctor.host as host_api
 import sysdoctor.lody as lody_api
+import sysdoctor.lody_instance as instance_api
 import sysdoctor.mold as mold_api
 import sysdoctor.procfs as procfs_api
 
@@ -169,7 +170,14 @@ def _run_dashboard(
     monkeypatch.setattr(
         sys, "argv", ["sysdoctor", "--sample", "0.05", "--width", "400", *flags]
     )
-    assert dashboard_api.main() == 0, "an unreadable map is not a failed run"
+    # The instance observation has its own ports, which default to this host.
+    sources = instance_api.Sources(
+        instance_api.Processes(proc),
+        instance_api.Logs(tmp_path / ".lody" / "logs"),
+        lambda _argv, _timeout: "",
+        instance_api.Counter(oom_kills=lambda _unit: None),
+    )
+    assert dashboard_api.main(sources) == 0, "an unreadable map is not a failed run"
 
 
 def test_the_printed_dashboard_names_an_unreadable_map(
