@@ -9,6 +9,8 @@ import sysdoctor.buildlimits_snapshot as buildlimits_snapshot_api
 import sysdoctor.cargo_snapshot as cargo_snapshot_api
 import sysdoctor.command as command_api
 import sysdoctor.dashboard as dashboard_api
+import sysdoctor.lody_instance as instance_api
+import sysdoctor.lody_report as report_api
 
 
 def _snapshot() -> dict:
@@ -65,6 +67,7 @@ def test_json_includes_the_same_buildlimits_snapshot_as_the_assessments(
 ) -> None:
     """Expose numeric readiness and history freshness alongside the human rows."""
     snapshot = _snapshot()
+    observed = instance_api.Instance(worker=200)
     monkeypatch.setattr(sys, "argv", ["sysdoctor", "--json"])
     monkeypatch.setattr(cargo_snapshot_api, "cargo_cache_snapshot", lambda _timeout: {})
     monkeypatch.setattr(
@@ -73,13 +76,18 @@ def test_json_includes_the_same_buildlimits_snapshot_as_the_assessments(
     monkeypatch.setattr(
         dashboard_api,
         "dashboard",
-        lambda _args, _cargo, limits: list(limits["assessments"].items()),
+        lambda _args, snapshots, _counter, _observe: (
+            list(snapshots.buildlimits["assessments"].items()),
+            observed,
+        ),
     )
     assert dashboard_api.main() == 0, "A blocked snapshot is valid diagnostic output"
     output = json.loads(capsys.readouterr().out)
-    assert set(output) == {"timestamp", "assessments", "cargo_cache", "buildlimits"}, (
+    keys = {"timestamp", "assessments", "cargo_cache", "buildlimits", "lody"}
+    assert set(output) == keys, (
         "the agent-state rows add no structured keys to the JSON"
     )
+    assert output["lody"] == report_api.as_json(observed), "Present the observation"
     assert output["buildlimits"] == snapshot, "Preserve structured telemetry types"
     assert output["assessments"] == snapshot["assessments"], (
         "Human assessments must derive from the same collected snapshot"

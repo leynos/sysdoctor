@@ -91,3 +91,16 @@ The layout also changes in two places:
 Update any script, status bar, or alert that matches the old figures in the
 agent rows' text, that watched `Disk /tmp` (its absence means the same
 filesystem as `/`), or that depends on row order.
+
+## Lody instance row
+
+The `Lody instance` row used to start with `started`, giving only the unit's
+start time. It now starts with `daemon started`, followed by the worker's start
+and the worker's restarts for the day. `sysdoctor --json` gains a `lody` object
+with `daemon_started`, `oom_journal_gap` and `worker`; its other keys are
+unchanged. `0 restarts today` appears only after a complete scan of today's
+logs that found none. Without a log for today the row says
+`restarts today unavailable`, and a partial scan that found none says
+`no restart seen today; Lody logs only partly read`; neither gives the day's
+count, so do not read them as zero. Update anything that matches the old row
+text. See [Lody instance](users-guide.md#lody-instance).

@@ -10,6 +10,7 @@ import sysdoctor.cargo_snapshot as cargo_snapshot_api
 import sysdoctor.command as command_api
 import sysdoctor.companions as companions_api
 import sysdoctor.dashboard as dashboard_api
+import sysdoctor.lody_instance as instance_api
 
 
 def _snapshot() -> dict:
@@ -59,9 +60,10 @@ def test_json_retains_structured_cargo_snapshot(
     monkeypatch.setattr(
         dashboard_api,
         "dashboard",
-        lambda _args, current, _limits: [
-            ("Cargo cache", companions_api.cargo_locks(current))
-        ],
+        lambda _args, snapshots, _counter, _observe: (
+            [("Cargo cache", companions_api.cargo_locks(snapshots.cargo_cache))],
+            instance_api.Instance(),
+        ),
     )
     assert dashboard_api.main() == 0, "JSON rendering must succeed without host probes"
     output = json.loads(capsys.readouterr().out)

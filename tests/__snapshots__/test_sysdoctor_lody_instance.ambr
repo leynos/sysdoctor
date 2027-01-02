@@ -1,0 +1,28 @@
+# serializer version: 1
+# name: test_the_row_and_json_shape_are_stable[json]
+  dict({
+    'daemon_started': '2026-12-06T19:00:00+01:00',
+    'oom_journal_gap': None,
+    'worker': dict({
+      'pid': 200,
+      'restarts': list([
+        dict({
+          'at': '2026-12-08T17:47:00+01:00',
+          'cause': 'OOM kill',
+        }),
+      ]),
+      'restarts_complete': True,
+      'started': '2026-12-08T17:47:01+01:00',
+    }),
+  })
+# ---
+# name: test_the_row_and_json_shape_are_stable[table]
+  '''
+  sysdoctor | now | read-only snapshot
+  Area            Assessment
+  ━━━━━━━━━━━━━   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Lody instance   daemon started Sun 2026-12-06 19:00:00 CET; worker started Tue 2026-12-08 17:47:01 CET (1 restart today:
+                  17:47 OOM kill); limit events are cumulative for the current cgroup, not rates
+  
+  '''
+# ---

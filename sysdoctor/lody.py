@@ -18,10 +18,11 @@ import re
 import time
 from pathlib import Path
 
-import sysdoctor.activity as activity_api
 import sysdoctor.command as command_api
 import sysdoctor.lody_logs as logs_api
+import sysdoctor.lody_report as report_api
 import sysdoctor.lody_worker as worker_api
+import sysdoctor.log_stamps as stamps_api
 
 LODY_WARN_MIB = 3584
 WASM_LIMIT_MIB = 4096
@@ -271,7 +272,7 @@ def _log_readings(text: str, since: float) -> list[tuple[float, dict[str, int]]]
     """
     readings = []
     for line in text.splitlines():
-        stamp = activity_api.line_timestamp(line)
+        stamp = stamps_api.line_timestamp(line)
         if stamp is None or stamp < since:
             continue
         if match := LODY_READING.search(line):
@@ -389,7 +390,7 @@ def lody_memory(
         return "Unavailable: Lody is not running"
     worker = worker_api.resolve_worker(pid, proc_root)
     if worker.pid is None:
-        return f"Unavailable: {worker.note}"
+        return f"Unavailable: {report_api.worker_words(worker.reason)}"
     if worker.runner is not None:
         return _runner_row(worker, proc_root)
     return _journal_row(pid, timeout, proc_root)

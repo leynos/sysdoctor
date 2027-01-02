@@ -56,6 +56,10 @@ Tests build synthetic procfs trees, journal replies, and cache directories in
 never exercised. Keep it that way: a test that reads the real `/proc`, journal,
 or cache is a defect.
 
+`tests/pinned_journals.py` holds a literal copy of each fixed journal vector,
+which the allowlist properties compare against. Change it with any journal
+vector in `sysdoctor`.
+
 Use `pytest-bdd` for behaviour that an operator would describe as a scenario,
 such as what a command reports for a given host state. Feature files live in
 `tests/features/`, and their steps in a `test_*_behaviour.py` module in
@@ -110,6 +114,65 @@ an earlier one is left out, and one whose device cannot be read is kept.
 `pressure_rows()` builds the pressure row. The former `log_rows` builder is
 gone: the log signals are one of the `lody_rows`.
 
+`dashboard()` returns the rows and the one Lody observation they present;
+`main` turns that into the `lody` object of `--json`. `main` is the composition
+root: it supplies a `lody_instance.Sources` of four ports, so a command-level
+test can supply its own. `Processes` is the process tree and its clock tick
+rate, `Logs` the log directory with the monotonic clock and local day's start,
+`journal` a `JournalReader`, and `Counter` the clock and the cgroup's
+`oom_kill` reader. `dashboard` takes only the `Counter`, for its samples, and
+an observer that `main` composes from the sources. The dashboard reads the
+clock at each end of its sample window; the later reading is the observation's
+`Moment.now`. `lody_instance.rose_during` decides from the two counter readings
+whether the window is evidence of a kill. The result goes into
+`DashboardInputs.lody`, which `lody_rows` renders with `lody_report.render`.
+
+## Lody restart reporting
+
+Design section [6.1](design-doc.md#61-lody-memory) says what the row means. The
+modules split by what they may touch:
+
+- `lody_events.py` defines the events (`RunnerStarted`, `WorkerSpawned`,
+  `WorkerStarted`, `HeapRestartAnnounced`, `RetryPublished`, `FatalPublished`
+  and `RestartRequested`) and why a worker went: a `Cause`, an `ExitStatus` or
+  an `UnrecognizedExit`.
+- `lody_restarts.py` holds the rules over them: `find_restarts`, `read_from`,
+  `coverage`, `shown` and `infers_first_worker`. `lody_oom.py` holds
+  `attribute`, which names the restarts that the OOM killer caused.
+  `lody_kills.py` says which typed journal events (`OomNotice`, `Reload`) count
+  for a unit (`classify`), which notices are kills (`needs_reload_check`,
+  `weigh_journal`, `notices_no_reload_explains`) and names any `JournalGap`.
+  Neither reads a file, a clock or a log format. Test them with typed values
+  and explicit times.
+- `lody_log_lines.py` is the only module that knows Lody's line forms.
+  `read_events` turns log lines into those events. It makes no judgement about
+  repeats: `lody_restarts` counts a retry once while the same cause and delay
+  are published with no spawn or start between, and a fatal state once while
+  its cause does not change.
+- `lody_restart_files.py` lists the logs in the directory it is given and
+  decodes them as bounded lines. `lody_restart_scan.py` keeps the restart lines
+  within byte, line and time caps, on the clock it is given; the time cap
+  covers the listing too.
+- `lody_journal.py` makes the journal reads through an injected `JournalReader`,
+  and alone knows the journal's field names and message texts.
+- `lody_argv.py` says from a process's arguments whether it is the worker. It is
+  pure; `lody_worker.py` does the procfs reads and asks it.
+- `lody_instance.py` observes, each step taking only the port it reads. Its
+  `Sources` holds the ports and its `Moment` the time; tests pass these rather
+  than patching the clock or the home directory. `Instance` holds values and
+  typed reasons, never the row's words; its only text is what the unit or the
+  host reports, such as the unit's printed start, which `units.timestamp` reads.
+  `lody_worker.py` gives its reason as a type, which the memory row words
+  through `lody_report` too.
+- `lody_report.py` words an `Instance` as the row and as JSON, including every
+  cause, worker problem, lookup reason and journal gap, and probes nothing.
+
+`activity.journal_output(argv, timeout)` is the shared journal read, used by
+the indexing probe and the OOM reads: it returns the records, an empty string
+when nothing matched, or `None` when the probe failed.
+
+`tests/features/lody_instance.feature` runs the whole command over fixtures.
+
 ## Static analysis exceptions
 
 Only `sysdoctor/command.py` and `sysdoctor/buildlimits_probe.py` import
@@ -117,6 +180,11 @@ Only `sysdoctor/command.py` and `sysdoctor/buildlimits_probe.py` import
 carries a narrow `# ruff: ignore[...]` directive that says why. Widening an
 allowlist is a reviewed change, not an incidental edit. Tests that start a
 process carry the same style of annotation.
+
+The owner journal allowlist in `command.py` accepts `LODY_OOM_JOURNAL` and
+`LODY_RELOAD_CHECK` from `sysdoctor/command_journals.py`. Widening it means
+changing `tests/pinned_journals.py` and the allowlist properties in
+`tests/test_sysdoctor_command_properties.py` in the same commit.
 
 Ruff ignores `DOC201` and `DOC501` in test modules, because nested fakes and
 fixtures carry one-line docstrings and a Returns or Raises section on each
@@ -143,6 +211,14 @@ duplication. Reduce the baseline in focused refactors:
 
 Run `make lint` and `make test` after each refactor. Do not replace entries
 with directory exclusions or a higher threshold.
+
+### Lody restart test duplication
+
+Some entries under `tool.duplication_gate.allow` are not import baseline
+entries: they cover the Lody restart tests. Their modules share fixtures and
+imports, and one-line arrangements that the gate reads as clones, while their
+cases assert different claims. Each entry's `reason` says which. A new entry
+needs a reason of the same kind; shared logic belongs in a helper instead.
 
 ## Local workflow
 

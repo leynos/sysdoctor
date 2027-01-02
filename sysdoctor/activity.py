@@ -17,6 +17,7 @@ import zlib
 from pathlib import Path
 
 import sysdoctor.command as command_api
+import sysdoctor.log_stamps as stamps_api
 
 LOG_BUDGET = 8 * 1024**2
 ACTIVITY_LOG_NAME = re.compile(r"\d{4}-\d{2}-\d{2}\.log(?:\.\d+)?(?:\.gz)?$")
@@ -64,7 +65,7 @@ class _SignalScan:
 
     def _add_line(self, line: str) -> None:
         """Count one line's signals when it is new and inside the window."""
-        stamp = line_timestamp(line)
+        stamp = stamps_api.line_timestamp(line)
         if stamp is None:
             return
         if stamp < self.cutoff or line in self.seen:
@@ -190,25 +191,6 @@ def log_chunk(path: Path) -> _LogChunk:
     return _LogChunk(data.decode(errors="replace"), size > LOG_BUDGET)
 
 
-def line_timestamp(line: str) -> float | None:
-    """Read a log line's leading timestamp as epoch seconds.
-
-    Parameters
-    ----------
-    line : str
-        One log line.
-
-    Returns
-    -------
-    float | None
-        The parsed timestamp, or ``None`` when the line has none.
-    """
-    try:
-        return dt.datetime.fromisoformat(line[:24]).timestamp()
-    except ValueError:
-        return None
-
-
 def _has_indexing_marker(line: str) -> bool:
     """Recognize indexing evidence in one JSON journal message.
 
@@ -240,6 +222,27 @@ def _has_indexing_marker(line: str) -> bool:
     )
 
 
+def journal_output(argv: list[str], timeout: float) -> str | None:
+    """Run one allowlisted journal read, keeping failure apart from no match.
+
+    Parameters
+    ----------
+    argv : list[str]
+        The complete vector, which ``command.run_probe`` must allow.
+    timeout : float
+        Seconds the probe may run.
+
+    Returns
+    -------
+    str | None
+        The records, empty when nothing matched, or ``None`` when it failed.
+    """
+    code, output, complained = command_api.run_probe(argv, timeout)
+    empty = command_api.silent_empty(code, output, complained=complained)
+    failed = command_api.probe_failed(code, complained=complained, empty=empty)
+    return None if failed else output
+
+
 def indexing(timeout: float) -> str:
     """Check the dedicated engine's system journal without printing messages.
 
@@ -254,11 +257,8 @@ def indexing(timeout: float) -> str:
         Recent indexing evidence, a quiet sampled tail, or unavailable
         evidence when journal access or the probe fails.
     """
-    code, output, complained = command_api.run_probe(
-        command_api.ENGINE_JOURNAL, timeout
-    )
-    empty = command_api.silent_empty(code, output, complained=complained)
-    if command_api.probe_failed(code, complained=complained, empty=empty):
+    output = journal_output(command_api.ENGINE_JOURNAL, timeout)
+    if output is None:
         return "indexing activity unavailable"
     for line in reversed(output.splitlines()):
         if _has_indexing_marker(line):

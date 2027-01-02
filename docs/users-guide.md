@@ -198,6 +198,103 @@ dated. A log that cannot be read is reported as unavailable or partial, never
 as a quiet worker. A scan that discarded older content to stay within its 8 MiB
 per-log budget says so instead of claiming that the worker has logged nothing.
 
+### Lody instance
+
+The row gives the daemon's start, as the unit reports it, and the worker's.
+Under `lody daemon-runner` the worker can restart many times without the unit
+restarting, so the row also counts the restarts since local midnight and lists
+the latest three, each with its time and cause:
+
+```text
+daemon started Sun 2026-12-06 22:00:01 CET; worker started Mon 2026-12-07 17:47:21 CET
+(2 restarts today: 17:18 OOM kill, 17:47 OOM kill); limit events are cumulative for the current cgroup,
+not rates
+```
+
+`worker started with the daemon` is used only when the daemon started today,
+the worker started within a minute of it, and a complete scan of today's logs
+shows no restart since. It is an inference from those times and from Lody's
+logs: the tool does not trace the process's lineage. Otherwise the row gives
+the worker's start time. `0 restarts today` follows a complete scan that found
+none. `worker not running` means that no worker exists: the unit is not active,
+or its runner has none because it is between restarts or has given up.
+`worker unknown` gives the reason why no process could be named, for example
+two candidates.
+
+Every worker start after the daemon's first counts as a restart, once, whether
+or not a crash or a request explains it. A restart is dated by the crash; a
+crash whose replacement has not started yet already counts. The same holds for
+a remote restart, so a crash of its replacement is a second restart. The runner
+may log one retry several times, and it counts once. When an exit reaches the
+runner's failure limit, the runner logs `Fatal:` instead of a retry; that exit
+counts too, once however often the line is repeated. The line forms are those
+of Lody 0.122.0.
+
+A cause is one of:
+
+- `OOM kill`: a crash logged from 2 seconds before to 10 seconds after the
+  service manager's OOM-killer message for the unit, or in the same margin
+  around a sample window in which the cgroup's `oom_kill` counter rose;
+- `heap budget`: a restart that the worker announced to reclaim its
+  WebAssembly heap;
+- `OOM kill during heap restart`: such a restart with OOM evidence at its exit;
+- `remote restart`: the worker asked the supervisor to replace it, which also
+  names a request accepted while the worker drained for a heap restart;
+- `V8 heap exhausted`: the supervisor found the worker out of JavaScript heap;
+- `unknown`: a new worker started and no line says why;
+- `exit code N` or `signal`: what the runner reported, when nothing shows an
+  OOM kill.
+
+The attribution rests on timing. An OOM kill of another process in the unit
+just before an unrelated crash would be read as its cause.
+`OOM journal unavailable` means that the journal could not be read, so a crash
+shown with its exit may have been a kill, and `OOM journal incomplete` that the
+read returned as many records as it may, so older messages may be missing.
+`OOM journal cannot tell: no reload record` means that there were several OOM
+messages and no reload line anywhere in this boot's journal, and
+`cannot tell: reload check failed` that the boot could not be read to find out.
+systemd writes those lines only for a daemon-reload, so a host that has not
+reloaded since it booted reads `cannot tell` for repeated messages, even when
+they are real kills. The lines are found by the name of a function inside
+systemd, which is not a public interface, so a release that renames it has the
+same effect. `cannot tell` appears only for repeated messages. After such a
+rename, a single message that repeats an older kill can read as a new one. The
+manager repeats its OOM message after every daemon-reload, so a message within
+a second after a reload is ignored, as is a real kill in that second. Restarts
+come from `~/.lody/logs`: every log written today is read in full, however
+large, up to 256 MiB, 10 seconds, 50,000 restart lines and 10,000 entries in
+the directory. The 10 seconds include listing it; if they pass before any log
+is read, the restarts are unavailable. `at least` means that a log could not be
+read or that one of those limits was reached; the times listed are then the
+latest of those seen, and newer restarts may be missing. A lower bound is
+certain: when the logs were only partly read, neither a crash nor a worker
+start is counted until an earlier line of today, other than a spawn line, has
+been read, because the runner may repeat a crash report long after the crash. A
+remote restart request still counts. A start that no line explains also needs
+an earlier worker of the present daemon to have been seen, since an unread log
+may show that the daemon itself had just begun. Each restart listed then is a
+real one, though an unread line may have given it an earlier time or another
+cause. The price is that the day's first crash is then not counted if nothing
+earlier from today was read, even at noon. The row says that the logs were only
+partly read, for example `no restart seen today; Lody logs only partly read`.
+One case is accepted even when every log was read. Only logs written since an
+hour before midnight are read. If the worker crashed before then, its log may
+since have been rotated. The runner may then publish that crash again after
+midnight, with no replacement in between, for example because the machine
+slept. The restart is listed today, at the time of that line. The replacement
+follows that line; only the crash is older. `restarts today unavailable` means
+that no log written today could be read, for example because the log directory
+is missing or nothing has been written since midnight.
+
+In `--json`, `lody.daemon_started` is the daemon start that the row shows. It
+and `lody.worker.started` are ISO 8601 times. `lody.oom_journal_gap` is `null`
+when the OOM journal's evidence was whole or was not needed, and otherwise the
+text that follows `OOM journal` in the row. `lody.worker.pid` is a process
+identifier, and `lody.worker.restarts` is a list of `{"at": ..., "cause": ...}`
+objects for the current local day. Unobserved values are `null`: a `null` list
+means that the logs could not be read, not that there were no restarts.
+`lody.worker.restarts_complete` is `false` when the list may be missing entries.
+
 ### CodeGraph activity
 
 CodeGraph resources and indexing activity come from the dedicated system service
@@ -214,7 +311,7 @@ or rejected. See
 
 ## JSON output
 
-`sysdoctor --json` prints one document with four top-level fields.
+`sysdoctor --json` prints one document with five top-level fields.
 
 - `timestamp` is the local collection time as an ISO 8601 string with a UTC
   offset.
@@ -223,6 +320,8 @@ or rejected. See
   [Cargo cache locks](#cargo-cache-locks).
 - `buildlimits` is the version-1 build-limits snapshot described under
   [Build-limits snapshot](#build-limits-snapshot).
+- `lody` carries the facts behind the `Lody instance` row, described under
+  [Lody instance](#lody-instance).
 
 If a companion fails, times out, or prints a document that does not match its
 contract, the corresponding field holds an explicit unavailable envelope rather

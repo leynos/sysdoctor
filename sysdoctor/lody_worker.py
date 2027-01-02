@@ -15,32 +15,93 @@ import re
 import typing as typ
 from pathlib import Path
 
+import sysdoctor.lody_argv as argv_api
 import sysdoctor.procfs as procfs_api
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 RUNNER_ARGUMENT = "daemon-runner"
-WORKER_ARGUMENT = "start"
 # The scan only runs for a runner and stops at this many process entries, so a
 # pathological host cannot stall the dashboard.
 SCAN_LIMIT = 100_000
 STAT_PARENT_INDEX = 1
-MIN_WORKER_ARGV = 2
 # Indexes count the fields after the command name: state, ppid, ... starttime.
 STAT_START_TICKS_INDEX = 19
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class CommandLineUnreadable:
+    """The main process's command line could not be read."""
+
+    pid: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class TableUnreadable:
+    """The process table could not be listed; ``error`` is the system's text."""
+
+    error: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class LookupIncomplete:
+    """The scan could not see enough to name a worker.
+
+    ``hidden`` counts entries that procfs refused, and ``scan_limit`` is set
+    when the scan stopped at that many entries.
+    """
+
+    runner: str
+    hidden: int = 0
+    scan_limit: int | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class SeveralWorkers:
+    """The runner has more than one worker process."""
+
+    runner: str
+    count: int
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class NoWorker:
+    """A complete scan found the runner with no worker process."""
+
+    runner: str
+
+
+type Reason = (
+    CommandLineUnreadable
+    | TableUnreadable
+    | LookupIncomplete
+    | SeveralWorkers
+    | NoWorker
+)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class Worker:
     """The process that holds Lody's WebAssembly heaps.
 
-    ``pid`` is ``None`` when it cannot be named; ``note`` then says why.
+    ``pid`` is ``None`` when it cannot be named; ``reason`` then says why.
     """
 
     pid: str | None
     runner: str | None = None
-    note: str = ""
+    reason: Reason | None = None
+
+    @property
+    def missing(self) -> bool:
+        """Whether a complete scan found no worker process.
+
+        Returns
+        -------
+        bool
+            Whether the reason is ``NoWorker``.
+        """
+        return isinstance(self.reason, NoWorker)
 
 
 def _read_entry(path: Path) -> str | None:
@@ -75,17 +136,6 @@ def _parent_of(stat: str) -> str | None:
     return fields[STAT_PARENT_INDEX] if len(fields) > STAT_PARENT_INDEX else None
 
 
-def _is_worker_argv(argv: list[str]) -> bool:
-    """Recognize ``node [flags] <lody> start``, the runner's worker launch.
-
-    Returns
-    -------
-    bool
-        Whether the vector ends the way the runner's worker launch does.
-    """
-    return len(argv) >= MIN_WORKER_ARGV and argv[-1] == WORKER_ARGUMENT
-
-
 def _argv_of(raw: str) -> list[str]:
     """Split raw ``cmdline`` text into its arguments.
 
@@ -103,7 +153,7 @@ def _classify(pid: str, runner: str, proc_root: Path) -> bool | None:
     Returns
     -------
     bool | None
-        Whether it is a child of the runner ending in ``start``; ``None`` when
+        Whether it is a child of the runner running ``lody start``; ``None`` when
         procfs refused a read that was needed to decide.
     """
     stat = _read_entry(proc_root / pid / "stat")
@@ -112,7 +162,7 @@ def _classify(pid: str, runner: str, proc_root: Path) -> bool | None:
     if _parent_of(stat) != runner:
         return False
     cmdline = _read_entry(proc_root / pid / "cmdline")
-    return None if cmdline is None else _is_worker_argv(_argv_of(cmdline))
+    return None if cmdline is None else argv_api.is_worker_argv(_argv_of(cmdline))
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -215,35 +265,16 @@ def resolve_worker(main_pid: str, proc_root: Path = Path("/proc")) -> Worker:
     Worker
         ``main_pid`` itself for a directly launched ``lody start``; the
         runner's single ``lody start`` child under ``daemon-runner``; or an
-        unresolved result whose note says whether procfs was unreadable, the
+        unresolved result whose reason says whether procfs was unreadable, the
         worker is missing (for example between drain and respawn) or it is
         ambiguous.
     """
     cmdline = _read_entry(proc_root / main_pid / "cmdline")
     if cmdline is None:
-        return Worker(
-            None,
-            note=f"procfs unreadable: cannot read the command line of PID {main_pid}",
-        )
+        return Worker(None, reason=CommandLineUnreadable(main_pid))
     if RUNNER_ARGUMENT not in _argv_of(cmdline)[1:]:
         return Worker(main_pid)
     return _from_scan(main_pid, _children(main_pid, proc_root))
-
-
-def _gaps(scan: _Scan) -> list[str]:
-    """Describe what a scan could not see, in words for a dashboard row.
-
-    Returns
-    -------
-    list[str]
-        One phrase per gap: unreadable entries, or a scan cut by the bound.
-    """
-    gaps = []
-    if scan.unreadable:
-        gaps.append(f"procfs unreadable: {scan.unreadable} process entries")
-    if scan.truncated:
-        gaps.append(f"scan stopped at {SCAN_LIMIT} entries")
-    return gaps
 
 
 def _from_scan(runner: str, scan: _Scan) -> Worker:
@@ -253,31 +284,39 @@ def _from_scan(runner: str, scan: _Scan) -> Worker:
     -------
     Worker
         The single worker of a complete scan; otherwise an unresolved result
-        whose note names the failure, the gaps, or the lifecycle state.
+        whose reason names the failure, the gaps, or the lifecycle state.
     """
+    reason: Reason
     if scan.error:
-        note = f"procfs unreadable: cannot scan the process table ({scan.error})"
-        return Worker(None, runner=runner, note=note)
-    gaps = _gaps(scan)
-    if len(scan.workers) > 1:
-        detail = f"{len(scan.workers)} worker processes"
-    elif gaps:
+        reason = TableUnreadable(scan.error)
+    elif len(scan.workers) > 1:
+        reason = SeveralWorkers(runner, len(scan.workers))
+    elif scan.unreadable or scan.truncated:
         # An entry that could not be read, or one beyond the bound, may be a
         # second worker, so even a single visible worker is not trustworthy.
-        note = (
-            f"Lody runner (PID {runner}) worker lookup incomplete "
-            f"({'; '.join(gaps)}), so no worker is named"
-        )
-        return Worker(None, runner=runner, note=note)
+        limit = SCAN_LIMIT if scan.truncated else None
+        reason = LookupIncomplete(runner, scan.unreadable, limit)
     elif scan.workers:
         return Worker(scan.workers[0], runner=runner)
     else:
-        detail = "no worker process"
-    note = f"Lody runner (PID {runner}) has {detail}; it may be restarting"
-    return Worker(None, runner=runner, note=note)
+        reason = NoWorker(runner)
+    return Worker(None, runner=runner, reason=reason)
 
 
-def start_time(pid: str, proc_root: Path = Path("/proc")) -> float | None:
+def clock_ticks() -> int:
+    """Ask the host how many clock ticks it counts in a second.
+
+    Returns
+    -------
+    int
+        The rate in which procfs counts a process's start.
+    """
+    return os.sysconf("SC_CLK_TCK")
+
+
+def start_time(
+    pid: str, proc_root: Path = Path("/proc"), ticks: int | None = None
+) -> float | None:
     """Date a process from procfs as epoch seconds.
 
     Parameters
@@ -286,6 +325,8 @@ def start_time(pid: str, proc_root: Path = Path("/proc")) -> float | None:
         Process whose start time is wanted.
     proc_root : Path
         Directory holding the process tree, injectable for tests.
+    ticks : int | None
+        Clock ticks in a second, or ``None`` to ask the host.
 
     Returns
     -------
@@ -302,8 +343,8 @@ def start_time(pid: str, proc_root: Path = Path("/proc")) -> float | None:
         return None
     if not fields[STAT_START_TICKS_INDEX].isdigit():
         return None
-    ticks = os.sysconf("SC_CLK_TCK")
-    return int(boot[1]) + int(fields[STAT_START_TICKS_INDEX]) / ticks
+    rate = clock_ticks() if ticks is None else ticks
+    return int(boot[1]) + int(fields[STAT_START_TICKS_INDEX]) / rate
 
 
 def is_replaced(worker: Worker, started: float, proc_root: Path) -> bool:

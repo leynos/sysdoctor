@@ -1,4 +1,4 @@
-"""Build the ``sysdoctor`` dashboard rows from one bounded snapshot.
+"""Build the ``sysdoctor`` dashboard rows.
 
 Each section owns its own builder, so a probe that fails marks only its own row
 unavailable. The dashboard hands the builders the unit properties, samples and
@@ -20,6 +20,8 @@ import sysdoctor.command as command_api
 import sysdoctor.companions as companions_api
 import sysdoctor.host as host_api
 import sysdoctor.lody as lody_api
+import sysdoctor.lody_instance as instance_api
+import sysdoctor.lody_report as report_api
 import sysdoctor.procfs as procfs_api
 import sysdoctor.units as unit_api
 
@@ -56,6 +58,7 @@ class DashboardInputs:
     cargo_cache: dict
     buildlimits: dict
     mold: str
+    lody: instance_api.Instance
 
 
 def memory_row(memory: dict[str, int]) -> tuple[str, str]:
@@ -177,12 +180,11 @@ def lody_rows(inputs: DashboardInputs) -> list[tuple[str, str]]:
         The Lody service, memory, log-signal and instance rows.
     """
     unit = inputs.units.get(command_api.UNITS[0], {})
-    started = unit.get("ExecMainStartTimestamp") or "unknown"
     return [
         ("Lody", unit_api.service_row(unit)),
         ("Lody memory", lody_api.lody_memory(unit, inputs.args.timeout)),
         ("Lody log signals", activity_api.log_activity(inputs.args.log_window)),
-        ("Lody instance", instance_text(started)),
+        ("Lody instance", report_api.render(inputs.lody)),
     ]
 
 
@@ -323,25 +325,6 @@ def compiler_memory(counters: dict[str, int]) -> str:
     anonymous = unit_api.gib(counters.get("anon"))
     file_cache = unit_api.gib(counters.get("file"))
     return f"anon {anonymous}; file cache {file_cache}"
-
-
-def instance_text(started: str) -> str:
-    """Render the Lody instance's start time and counter semantics.
-
-    Parameters
-    ----------
-    started : str
-        Rendered unit start timestamp, or ``unknown``.
-
-    Returns
-    -------
-    str
-        The instance row's assessment text.
-    """
-    return (
-        f"started {started}; limit events are cumulative for "
-        "the current cgroup, not rates"
-    )
 
 
 def pressure_text() -> str:

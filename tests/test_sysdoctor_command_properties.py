@@ -18,6 +18,7 @@ from unittest import mock
 
 from hypothesis import given
 from hypothesis import strategies as st
+from pinned_journals import CLEANUP_JOURNAL, OOM_JOURNAL, RELOAD_CHECK
 
 import sysdoctor.command as command_api
 
@@ -64,17 +65,6 @@ LODY_TAIL = (
     "json",
     "--output-fields=MESSAGE",
 )
-CLEANUP_JOURNAL = (
-    "journalctl",
-    "--user",
-    "-u",
-    "rust-cleanup.service",
-    "--no-pager",
-    "-n",
-    "60",
-    "-o",
-    "json",
-)
 COMPANIONS = ("sysdoctor.buildlimits_cli", "sysdoctor.cargo_cache")
 MAX_PID_DIGITS = 10
 
@@ -83,6 +73,8 @@ FIXED_VECTORS = (
     ENGINE_JOURNAL,
     ("journalctl", "--user", LODY_MARKER, "_PID=4242", *LODY_TAIL),
     CLEANUP_JOURNAL,
+    OOM_JOURNAL,
+    RELOAD_CHECK,
 )
 
 # Tokens must be able to spell the real executables and option names.
@@ -278,8 +270,8 @@ def _expected_systemctl(argv: list[str]) -> bool:
 
 
 def _expected_journal(argv: list[str]) -> bool:
-    """Model the two fixed owner-journal reads."""
-    if tuple(argv) == CLEANUP_JOURNAL:
+    """Model the four fixed owner-journal reads."""
+    if tuple(argv) in {CLEANUP_JOURNAL, OOM_JOURNAL, RELOAD_CHECK}:
         return True
     if argv[:3] != ["journalctl", "--user", LODY_MARKER]:
         return False

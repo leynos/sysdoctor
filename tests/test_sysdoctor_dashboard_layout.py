@@ -5,16 +5,21 @@ import collections
 import os
 import typing as typ
 
+import pytest
+
 import sysdoctor.command as command_api
 import sysdoctor.dashboard as dashboard_api
+import sysdoctor.lody_events as events_api
+import sysdoctor.lody_instance as instance_api
+import sysdoctor.lody_restarts as restarts_api
 import sysdoctor.rows as rows_api
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-    import pytest
+    from pathlib import Path
 
 OTHER = "/srv"
+_INSTANCE = instance_api.Instance()
 LODY_LABELS = ["Lody", "Lody memory", "Lody log signals", "Lody instance"]
 
 
@@ -108,15 +113,25 @@ def _stub_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rows_api, "pressure_text", lambda: "pressure")
 
 
+# The Lody ports, which need no patching.
+_NO_COUNTER = instance_api.Counter(clock=lambda: 0.0, oom_kills=lambda _unit: None)
+
+
+def _observed(_unit: dict[str, str], _moment: object) -> instance_api.Instance:
+    """Give the fixed observation."""
+    return _INSTANCE
+
+
 def test_the_dashboard_places_every_lody_row_straight_after_the_host_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The assembled dashboard keeps the four Lody rows contiguous and early."""
     _stub_probes(monkeypatch)
     args = argparse.Namespace(sample=0.05, timeout=1.0, log_window=5.0)
-    rows = dashboard_api.dashboard(
-        args, {}, {"assessments": {"Compile admission": "ok"}}
+    snapshots = dashboard_api.Snapshots(
+        {}, {"assessments": {"Compile admission": "ok"}}
     )
+    rows, lody = dashboard_api.dashboard(args, snapshots, _NO_COUNTER, _observed)
     labels = [label for label, _ in rows]
     start = labels.index("Lody")
     assert labels[:start] == ["Host memory", "Swap", "CPU"], "host rows come first"
@@ -125,6 +140,7 @@ def test_the_dashboard_places_every_lody_row_straight_after_the_host_rows(
     )
     assert labels[-2:] == ["Disk /", "Pressure metrics"], "disk and pressure close"
     assert dict(rows)["Lody log signals"] == "signals", "the probe feeds its row"
+    assert lody is _INSTANCE, "the observation comes with the rows"
 
 
 def test_the_lody_instance_row_reports_the_unit_start_time(
@@ -142,8 +158,105 @@ def test_the_lody_instance_row_reports_the_unit_start_time(
         {},
         {"assessments": {}},
         "",
+        instance_api.Instance(
+            "Mon 2026-11-23 10:00:00 UTC",
+            worker=200,
+            restarts=(restarts_api.Restart(0.0, events_api.Cause.HEAP_BUDGET),),
+        ),
     )
     rows = dict(rows_api.lody_rows(inputs))
-    assert rows["Lody instance"].startswith("started Mon 2026-11-23 10:00:00 UTC;"), (
-        "the instance row keeps the unit's start time"
+    assert rows["Lody instance"].startswith(
+        "daemon started Mon 2026-11-23 10:00:00 UTC;"
+    ), "the instance row keeps the unit's start time"
+    assert "(1 restart today: " in rows["Lody instance"], (
+        "the row renders the observation it was given"
     )
+    assert "heap budget)" in rows["Lody instance"], "with its cause"
+
+
+@pytest.mark.parametrize(
+    ("reads", "window"),
+    [
+        ((1, 2), (100.0, 160.0)),
+        ((1, 1), None),
+        ((None, 2), None),
+        ((1, None), None),
+    ],
+    ids=["rose", "unchanged", "no-first-read", "no-second-read"],
+)
+def test_the_oom_window_runs_from_the_first_counter_read_to_the_second(
+    monkeypatch: pytest.MonkeyPatch,
+    reads: tuple[int | None, int | None],
+    window: tuple[float, float] | None,
+) -> None:
+    """Attribution gets both ends of the window, and only when the count rose."""
+    _stub_probes(monkeypatch)
+    seen: list[tuple[float, float] | None] = []
+    counts = iter(reads)
+    clock = [100.0]
+
+    def read_counter(_unit: dict[str, str]) -> int | None:
+        """Return the next scripted count."""
+        return next(counts)
+
+    def sample(_seconds: float) -> str:
+        """Let the sampling window take a minute."""
+        clock[0] = 160.0
+        return ""
+
+    def observe(
+        _unit: dict[str, str],
+        moment: instance_api.Moment,
+    ) -> instance_api.Instance:
+        """Record the window the dashboard passes on."""
+        seen.append(moment.rose_during)
+        return _INSTANCE
+
+    monkeypatch.setattr(dashboard_api.mold_api, "mold_sample", sample)
+    counter = instance_api.Counter(clock=lambda: clock[0], oom_kills=read_counter)
+    args = argparse.Namespace(sample=0.05, timeout=1.0, log_window=5.0)
+    snapshots = dashboard_api.Snapshots({}, {"assessments": {}})
+    dashboard_api.dashboard(args, snapshots, counter, observe)
+    assert seen == [window], "the window brackets the dashboard's sample"
+
+
+@pytest.mark.parametrize(
+    ("counts", "rose"),
+    [((1, 2), True), ((2, 2), False), ((None, 2), False), ((1, None), False)],
+    ids=["rose", "unchanged", "no-first-read", "no-second-read"],
+)
+def test_the_observation_decides_whether_the_counter_rose(
+    counts: tuple[int | None, int | None], *, rose: bool
+) -> None:
+    """The window is evidence only when both reads were made and it grew."""
+    first, last = counts
+    window = instance_api.rose_during(
+        instance_api.CounterReading(100.0, first),
+        instance_api.CounterReading(160.0, last),
+    )
+    assert window == ((100.0, 160.0) if rose else None), counts
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ({"ControlGroup": "/lody"}, "oom 3\noom_kill 2\n", 2),
+        ({"ControlGroup": "/lody"}, "oom 3\n", None),
+        ({}, "oom_kill 2\n", None),
+    ],
+    ids=["counted", "no-counter", "no-cgroup"],
+)
+def test_the_oom_counter_is_read_from_the_units_cgroup(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    case: tuple[dict[str, str], str, int | None],
+) -> None:
+    """The real reader, on a ``memory.events`` file."""
+    unit, events, expected = case
+    (tmp_path / "memory.events").write_text(events, encoding="utf-8")
+    monkeypatch.setattr(
+        instance_api.unit_api,
+        "cgroup",
+        lambda found: tmp_path if found.get("ControlGroup") else None,
+    )
+    assert instance_api.oom_kills(unit) == expected, unit

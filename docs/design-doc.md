@@ -77,6 +77,25 @@ accepts these shapes only:
   units.
 - `journalctl --user` for the Lody event-loop read, with a digits-only,
   non-zero `_PID=` selector, and for the Rust cleanup service's last 60 records.
+- The OOM notice read behind [restart attribution](#61-lody-memory):
+
+  ```bash
+  journalctl --user --since yesterday \
+    MESSAGE_ID=fe6faa94e7774663a0da52717891d8ef + \
+    _COMM=systemd CODE_FUNC=invoke_main_loop \
+    --no-pager -n 2000 -o json --output-fields=MESSAGE,USER_UNIT
+  ```
+
+  It matches systemd's unit-out-of-memory notices and, after `+`, the lines of
+  the function that logs "Reloading finished". A result of 2000 records may
+  have dropped older ones.
+- The newest-reload-line read, also [§6.1](#61-lody-memory):
+
+  ```bash
+  journalctl --user --boot _COMM=systemd CODE_FUNC=invoke_main_loop \
+    --no-pager -n 1 -o json --output-fields=MESSAGE
+  ```
+
 - The exact
   `sudo -n -- /usr/bin/journalctl --system -u codegraph-engine.service …`
   vector, which uses `--system` so that an unreadable system journal cannot
@@ -203,11 +222,19 @@ allowed four modules.
 ### 6.1. Lody memory
 
 When the unit's `MainPID` is the Lody supervisor, `lody_worker` resolves its
-worker: the single direct child whose command line ends in `start`. Zero or
-several candidates produce an unavailable row rather than a guess. The
-supervisor pipes the worker's console output, so the journal probe applies only
-to a directly launched worker; otherwise readings come from `~/.lody/logs`
-lines newer than the worker's procfs start time.
+worker: the single direct child that runs the Lody CLI with `start`, whatever
+follows. The CLI is recognized by its path: the `lody` command, the packaged
+`lody/dist/index.js`, or a managed daemon's installed payload,
+`daemon-managed/payloads/<digest>/index.js`, where the digest is 64 lower-case
+hexadecimal digits. The data directory above it is not matched, because
+`LODY_DATA_DIR` and the installation profile choose its name. A complete scan
+that finds none means that the worker is not running, and the instance row says
+so. Several candidates, or a scan that could not read or reach every entry,
+leave it unresolved: the memory row is unavailable and the instance row says
+`worker unknown` with the reason, rather than guessing. The supervisor pipes
+the worker's console output, so the journal probe applies only to a directly
+launched worker; otherwise readings come from `~/.lody/logs` lines newer than
+the worker's procfs start time.
 
 The log reader covers every recent log, including rotated `.log.gz` archives.
 `lody_archive.gzip_tail` streams an archive, keeps only its newest 8 MiB, and
@@ -217,6 +244,83 @@ failed `stat`, and an unlistable directory count as failed reads: the row says
 "Unavailable" when every read failed and "Partial" when some did. Discarded
 content is a third state, distinct from a failed read, and the row says that
 earlier content was not scanned.
+
+`lody_instance.observe` makes one observation, which `lody_report` presents as
+the `Lody instance` row and the `lody` JSON object. The dashboard reads the
+clock at each end of its sample window and passes the later reading in, with
+the places to read from, so presentation reads nothing. The daemon's start is
+read once, from the unit's own property, and `lody_journal` reads the OOM
+journal. A kill at the exit of an announced heap restart is named with it.
+`lody_log_lines` turns Lody's log lines into typed events, and `lody_restarts`,
+which is pure, counts each exit that the runner reports, and each worker start
+that nothing explains, as one restart. At its failure limit the runner writes
+the exit as a `Fatal:` line in place of a retry line; that counts as the same
+restart would, once until a worker or a runner is next seen, because the runner
+may log one fatal state again. A restart is dated by the crash; a crash whose
+replacement has not started yet already counts. A remote restart is dated the
+same way, at its own line, because the runner writes it after the old worker
+has gone. The worker's heap-budget announcement is one with the exit that
+follows it. A heap restart exits with status 1, so the runner reports it as a
+crash; a remote restart accepted while the worker drains makes it exit with the
+remote restart status instead, and that restart stays a `remote restart`. The
+runner publishes a waiting retry again, when its runtime probe gives up or its
+delay runs out, in whatever phase it is then in. So the same crash report with
+no spawn or start since is the same exit; a replacement that dies without a
+banner has its own spawn line, and counts. Without a log written today the
+restarts are unknown. A partial scan gives a lower bound, which must be
+certain. There, neither a crash report nor a start that no exit line reports is
+counted until an earlier line of today has been read, though it still explains
+what follows. Such a start also needs a worker of the present daemon to have
+been seen before it, by its banner or its heap announcement: otherwise an
+unread log may hold the runner's own start, and this is its first worker. So
+whichever lines are unread, each restart listed is a replacement that a scan of
+all of them counts. Its time and cause may differ, when the line that dates or
+explains it is among the unread. The runner may publish a waiting crash again
+while its retry timer pends, and a timer has no latest time to fire: after the
+machine sleeps it fires late. So neither the phase nor the announced delay
+dates a report. A spawn line does not count as an earlier line, because it may
+belong to the same replacement, and a restart request counts by its own line.
+The price is that the day's first crash goes uncounted when nothing earlier
+from today was read, even at noon; the row says that the logs were only partly
+read. A whole scan reads only logs written since an hour before midnight. It
+does not guard against a report repeated from a log rotated before then: the
+replacement still follows that report, and applying the partial-scan rule there
+would hide the day's first crash on hosts whose logs were all read. `lody_oom`
+attributes OOM kills from the unit journal and the rise of `memory.events`
+`oom_kill` across the dashboard's sample window. Only lines led by the writing
+component count, so quoted text in other log messages is not an event.
+
+The journal evidence is the user manager's own notice that the kernel's OOM
+killer took a process of the unit. The manager writes that notice again as each
+daemon-reload finishes, although nothing was killed, so one read takes both
+messages and `lody_kills.notices_no_reload_explains` drops a notice within a
+second after "Reloading finished". The limit of that rule is that a real kill
+in that second goes unlabelled. A read that returns as many records as it may
+is reported as `OOM journal incomplete`, and a notice too close to its oldest
+record to be cleared of a reload is dropped. The kernel journal is not read,
+because that needs a group the user may not have.
+
+The read matches indexed fields, never message text, so that it stays within
+the probe's budget on a large journal: the notice by systemd's message ID for a
+unit out of memory, and reload lines, which have no ID, by the function that
+logs them (`CODE_FUNC=invoke_main_loop`, seen in systemd 257 and 258). That
+name is internal to systemd. If a release changes it, no reload line is read,
+and a repeated notice cannot be told from a kill. A day without a daemon-reload
+is normal, so one notice with no reload line since yesterday reads as a kill.
+Repeated notices with none cause a second read, of the newest line from that
+function in this boot. If there is one, the name still matches and the notices
+are kills. If there is none, or the read fails, the journal names no kill and
+the row says `OOM journal cannot tell`, with the reason. The function logs only
+reloads and re-executions, so a boot without either has no such line: repeated
+real kills there read as `cannot tell`. A rise in the cgroup counter still
+names a kill.
+
+`lody_restart_scan` reads the logs for that parser in its own pass, over the
+files that `lody_restart_files` finds and decodes. The shared 8 MiB budget
+keeps only a log's newest part, which on a busy host hid the morning's
+restarts. The pass streams every log written today line by line, keeps only the
+matching lines, and stops at 256 MiB, 10 seconds (the listing included), 50,000
+kept lines or 10,000 directory entries, reading the newest files first.
 
 ### 6.2. Agent turns
 

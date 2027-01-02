@@ -24,6 +24,7 @@ from test_sysdoctor_lody_runner import (
 import sysdoctor.lody as lody_api
 import sysdoctor.lody_logs as logs_api
 import sysdoctor.lody_worker as worker_api
+import sysdoctor.log_stamps as stamps_api
 
 BASE_MS = 1_700_000_000_000
 READING = (
@@ -83,7 +84,7 @@ def test_a_reading_exactly_at_the_start_belongs_to_the_worker(
         for offset in offsets
     ]
     pivot = data.draw(st.sampled_from(lines))
-    since = logs_api.activity_api.line_timestamp(pivot)
+    since = stamps_api.line_timestamp(pivot)
     assert since is not None, "every generated reading carries a timestamp"
     readings = lody_api._log_readings("\n".join(lines), since)
     pivot_external = int(pivot.split("external=")[1].split("MiB")[0])
@@ -119,7 +120,7 @@ def test_a_worker_resolves_only_when_exactly_one_child_matches(
         assert worker.pid == workers[0], "the single matching child is the worker"
     else:
         assert worker.pid is None, "zero or several matches resolve nothing"
-        assert worker.note, "an unresolved worker explains itself"
+        assert worker.reason, "an unresolved worker explains itself"
 
 
 @given(

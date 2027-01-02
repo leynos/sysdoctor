@@ -18,6 +18,8 @@ and `sysdoctor-cargo-cache` commands.
 
 - `command.py` owns every external read and its argument allowlist, including
   `companion_command`, which builds the one accepted companion vector.
+- `command_journals.py` holds the fixed journal vectors that `command.py`
+  allowlists.
 - `procfs.py` reads procfs and cgroup text, and `host.py` reads host and systemd
   state.
 - `units.py` renders unit and cgroup rows.
@@ -31,9 +33,16 @@ and `sysdoctor-cargo-cache` commands.
   the pure working, quiet, stale, finished, ended early, and history states.
 - `mold.py` samples mold linker activity.
 - `activity.py` reads log, indexing, and cleanup activity.
-- `lody.py`, `lody_worker.py`, `lody_logs.py`, and `lody_archive.py` measure the
-  Lody daemon's memory, resolve its worker under the supervisor, and read its
-  logs, including the tail of rotated archives.
+- `log_stamps.py` reads the timestamp that leads a log line.
+- `lody.py`, `lody_worker.py`, `lody_argv.py`, `lody_logs.py`, and
+  `lody_archive.py` measure the Lody daemon's memory, resolve its worker under
+  the supervisor, and read its logs, including the tail of rotated archives.
+- `lody_instance.py`, `lody_restart_files.py`, `lody_restart_scan.py`,
+  `lody_log_lines.py` and `lody_journal.py` observe the daemon's and worker's
+  starts, the day's log events and the journal's OOM evidence; `lody_events.py`,
+  `lody_kills.py`, `lody_restarts.py` and `lody_oom.py` hold the events and
+  the rules that count and explain restarts, and `lody_report.py` renders the
+  row and JSON.
 
 ## Companion contracts
 

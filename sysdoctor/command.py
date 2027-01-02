@@ -9,6 +9,8 @@ of starting a process.
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed read-only systemd, journal and companion probes behind an exact argument allowlist.
 import sys
 
+from sysdoctor.command_journals import LODY_OOM_JOURNAL, LODY_RELOAD_CHECK
+
 CODEGRAPH_UNIT = "codegraph-engine.service"
 UNITS = (
     "lody-daemon.service",
@@ -262,14 +264,14 @@ def _is_owner_journal(argv: list[str]) -> bool:
     Returns
     -------
     bool
-        Whether the vector is the Lody event-loop read or the cleanup read.
+        Whether the vector is a Lody journal read or the cleanup read.
     """
     if argv[:2] != ["journalctl", "--user"]:
         return False
     rest = argv[2:]
     if rest[:1] == [LODY_JOURNAL_MARKER]:
         return _is_lody_journal(rest[1:])
-    return argv == CLEANUP_JOURNAL
+    return argv in (CLEANUP_JOURNAL, LODY_OOM_JOURNAL, LODY_RELOAD_CHECK)
 
 
 def _is_lody_journal(rest: list[str]) -> bool:
