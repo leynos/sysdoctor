@@ -5,6 +5,7 @@ the cause only when the map could not be read.
 """
 
 import functools
+import json
 import sys
 from pathlib import Path
 
@@ -146,12 +147,13 @@ def _read_from(monkeypatch: pytest.MonkeyPatch, proc: Path) -> None:
         monkeypatch.setattr(module, name, bound)
 
 
-def test_the_printed_dashboard_names_an_unreadable_map(
+def _run_dashboard(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-) -> None:
-    """The reason reaches the table that an operator reads."""
+    *flags: str,
+) -> str:
+    """Run ``main`` over a Lody unit whose process has no map."""
     proc = tmp_path / "proc"
     _write_marked_procfs(proc)
     _read_from(monkeypatch, proc)
@@ -166,13 +168,36 @@ def test_the_printed_dashboard_names_an_unreadable_map(
     )
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(
-        sys, "argv", ["sysdoctor", "--sample", "0.05", "--width", "400"]
+        sys, "argv", ["sysdoctor", "--sample", "0.05", "--width", "400", *flags]
     )
     assert dashboard_api.main() == 0, "an unreadable map is not a failed run"
-    printed = capsys.readouterr().out
+    return capsys.readouterr().out
+
+
+def test_the_printed_dashboard_names_an_unreadable_map(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The reason reaches the table that an operator reads."""
+    printed = _run_dashboard(monkeypatch, tmp_path, capsys)
     rows = {line.split("  ")[0].strip(): line for line in printed.splitlines()}
     assert "load 9.87/6.54/3.21 " in rows["CPU"], "counters come from the fixture"
     assert "0 idle, 0 ended early, 1 unknown; sub-agents" in rows["Codex agents"], (
         "the only Codex worker is the fixture's"
     )
     assert "WASM map unavailable (not found); " in rows["Lody memory"], printed
+    assert "Lody instance" in rows, "the instance row shares the table"
+
+
+def test_the_json_document_carries_the_map_reason_and_the_instance(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """One document holds both rows and the instance's own object."""
+    document = json.loads(_run_dashboard(monkeypatch, tmp_path, capsys, "--json"))
+    assessments = document["assessments"]
+    assert "WASM map unavailable (not found); " in assessments["Lody memory"]
+    assert "Lody instance" in assessments, sorted(assessments)
+    assert document["lody"]["worker"]["restarts"] is None, "no log was written"
