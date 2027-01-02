@@ -1,100 +1,74 @@
-"""Report the scratch-sweep and uv-cache-prune user timers.
+"""Decide which sweep summary tells how the sweep's last run went.
 
-Unit properties give each row its health. The sweep's own journal summary says
-whether its last run was a dry run, which removes nothing. A summary is that
-run's only when it carries the service's invocation identifier.
+The stale-scratch sweep ends each run with one summary, which also says whether
+it was a dry run. A summary is that run's only when it carries the service's
+invocation identifier. Times cannot tell: a start is given in whole seconds,
+and the journal may have lost the run's line and kept an earlier one from the
+same second. It is pure: ``timer_journal`` reads the summaries and
+``timer_report`` words the answer.
 """
 
-import re
+import dataclasses
+import enum
+import typing as typ
 
-import sysdoctor.activity as activity_api
-import sysdoctor.command as command_api
-import sysdoctor.host as host_api
-import sysdoctor.journal as journal_api
-import sysdoctor.units as unit_api
-
-SWEEP = "stale-scratch-sweep"
-PRUNE = "uv-cache-prune"
-SUMMARY = re.compile(
-    r"^(would remove|removed) (\d+) directories, about (\d{1,20}) bytes"
-)
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 
-def _sweep_mode(
-    invocation: str, timeout: float, read: journal_api.JournalReader
-) -> str:
-    """Say whether the sweep's last run was a dry run.
+@dataclasses.dataclass(frozen=True, slots=True)
+class SweepRun:
+    """What one sweep run removed, or would have removed."""
 
-    Only a summary from that invocation is its own. Times cannot tell: a start
-    is given in whole seconds, and the journal may have lost the run's line and
-    kept an earlier one from the same second.
-
-    Returns
-    -------
-    str
-        A semicolon-led note, empty when the last run removed for real.
-    """
-    if not invocation:
-        return "; run mode unknown: run identity unreadable"
-    output = read(command_api.SWEEP_JOURNAL, timeout)
-    if output is None:
-        return "; run mode unknown: journal unavailable"
-    for record in reversed(output.splitlines()):
-        entry = journal_api.entry(record)
-        if entry is None or entry[2].get("_SYSTEMD_INVOCATION_ID") != invocation:
-            continue
-        if found := SUMMARY.match(entry[1]):
-            if found[1] != "would remove":
-                return ""
-            size = unit_api.gib(int(found[3]))
-            return f"; dry run: would remove {found[2]} directories, {size}"
-    return "; run mode unknown: no run summary in the journal"
+    is_dry: bool
+    directories: int
+    size_bytes: int
 
 
-def _has_succeeded(service: dict[str, str]) -> bool:
-    """Report whether the manager remembers a successful run of a loaded unit.
+@dataclasses.dataclass(frozen=True, slots=True)
+class Summary:
+    """One run's summary, with the identifier of the run that wrote it."""
 
-    Returns
-    -------
-    bool
-        Whether a finished run is recorded and it succeeded.
-    """
-    if not service.get("ExecMainExitTimestamp"):
-        return False
-    return (service.get("LoadState"), service.get("Result")) == ("loaded", "success")
+    invocation: str | None
+    run: SweepRun
 
 
-def timer_rows(
-    units: dict[str, dict[str, str]],
-    timeout: float,
-    read: journal_api.JournalReader = activity_api.journal_output,
-) -> list[tuple[str, str]]:
-    """Render the sweep and prune timer rows.
+class Unknown(enum.Enum):
+    """Why the last run's summary cannot be named."""
+
+    NO_IDENTITY = enum.auto()
+    NO_JOURNAL = enum.auto()
+    NO_SUMMARY = enum.auto()
+
+
+def last_run(
+    invocation: str,
+    read_summaries: cabc.Callable[[], cabc.Sequence[Summary] | None],
+) -> SweepRun | Unknown:
+    """Find the summary that the sweep's last invocation wrote.
 
     Parameters
     ----------
-    units : dict[str, dict[str, str]]
-        Properties for every probed unit.
-    timeout : float
-        Journal probe budget in seconds.
-    read : sysdoctor.journal.JournalReader
-        Runs the sweep's journal read.
+    invocation : str
+        The identifier of the service's last run, empty when unreadable.
+    read_summaries : collections.abc.Callable
+        Gives the journal's summaries, oldest first, or ``None`` when it could
+        not be read. It is not called without an identifier to match.
 
     Returns
     -------
-    list[tuple[str, str]]
-        The ``Scratch sweep`` and ``uv cache prune`` rows.
+    SweepRun | Unknown
+        The run's own summary, or why there is none to name.
 
     Examples
     --------
-    >>> timer_rows({}, 3)[0]
-    ('Scratch sweep', 'Unavailable: the user manager could not be queried')
+    >>> last_run("", list).name
+    'NO_IDENTITY'
     """
-    sweep = host_api.timer_health(units, SWEEP)
-    service = units.get(f"{SWEEP}.service", {})
-    if _has_succeeded(service):
-        sweep += _sweep_mode(service.get("InvocationID", ""), timeout, read)
-    return [
-        ("Scratch sweep", sweep),
-        ("uv cache prune", host_api.timer_health(units, PRUNE)),
-    ]
+    if not invocation:
+        return Unknown.NO_IDENTITY
+    summaries = read_summaries()
+    if summaries is None:
+        return Unknown.NO_JOURNAL
+    own = (item.run for item in reversed(summaries) if item.invocation == invocation)
+    return next(own, Unknown.NO_SUMMARY)

@@ -5,6 +5,7 @@ row says the last result and when it ran, or that the timer is not installed.
 """
 
 import json
+import re
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - only its result type; no process runs.
 
 import pytest
@@ -13,7 +14,8 @@ from hypothesis import strategies as st
 
 import sysdoctor.command as command_api
 import sysdoctor.host as host_api
-import sysdoctor.timers as timers_api
+import sysdoctor.timer_journal as journal_api
+import sysdoctor.timer_report as timers_api
 
 STARTED = "Fri 2027-01-01 03:00:01 UTC"
 # The second in which the last run started, and every journal line is stamped.
@@ -275,3 +277,23 @@ def test_an_unsuccessful_result_is_never_healthy(
     rows = _rows(_units(stem, {"Result": result, "ActiveState": state}))
     label = "Scratch sweep" if stem == STEMS[0] else "uv cache prune"
     assert rows[label].startswith("WARNING: "), rows[label]
+
+
+_DIGITS = st.sampled_from(["0", "7", "12", "123456789012", "٣", "\uff19", "²"])
+_WORDS = st.sampled_from(["would remove", "removed", "would removed", "kept", ""])
+
+
+@settings(deadline=None)
+@given(word=_WORDS, count=_DIGITS, size=_DIGITS, tail=st.sampled_from(["bytes", "B"]))
+def test_the_journal_filter_and_the_parser_read_the_same_summaries(
+    word: str, count: str, size: str, tail: str
+) -> None:
+    """A line that the parser reads must be one that the journal read returns."""
+    message = f"{word} {count} directories, about {size} {tail}"
+    argv = command_api.SWEEP_JOURNAL
+    pattern = argv[argv.index("--grep") + 1]
+    if journal_api.SUMMARY.match(message):
+        # journalctl matches [0-9] against ASCII digits only.
+        assert re.match(pattern, message), message
+    elif re.match(pattern, message):
+        assert not (size.isascii() and tail == "bytes"), message

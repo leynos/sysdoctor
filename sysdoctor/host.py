@@ -127,6 +127,32 @@ def cleanup_health(units: dict[str, dict[str, str]]) -> str:
     )
 
 
+def last_run_succeeded(service: dict[str, str]) -> bool:
+    """Report whether the manager remembers a successful run of a loaded unit.
+
+    A restarted manager reports success for a unit it has not run, so the run
+    must also have finished.
+
+    Parameters
+    ----------
+    service : dict[str, str]
+        The oneshot service's properties.
+
+    Returns
+    -------
+    bool
+        Whether a finished run is recorded and it succeeded.
+
+    Examples
+    --------
+    >>> last_run_succeeded({"LoadState": "loaded", "Result": "success"})
+    False
+    """
+    if not service.get("ExecMainExitTimestamp"):
+        return False
+    return (service.get("LoadState"), service.get("Result")) == ("loaded", "success")
+
+
 def timer_health(units: dict[str, dict[str, str]], stem: str) -> str:
     """Assess one user timer and its oneshot service.
 
