@@ -33,7 +33,13 @@ class WasmMap:
 
 
 def _map_spans(lines: list[str]) -> list[tuple[int, int, str]]:
-    """Parse map ranges and join adjacent ranges with the same access mode."""
+    """Parse map ranges and join adjacent ranges with the same access mode.
+
+    Returns
+    -------
+    list[tuple[int, int, str]]
+        Start, end and access mode for each contiguous span.
+    """
     spans: list[tuple[int, int, str]] = []
     for line in lines:
         fields = line.split()
@@ -55,7 +61,13 @@ def _is_wasm_reservation(
     writable: tuple[int, int, str],
     guard: tuple[int, int, str],
 ) -> bool:
-    """Recognize the observed writable span followed by its reserved guard."""
+    """Recognize the observed writable span followed by its reserved guard.
+
+    Returns
+    -------
+    bool
+        Whether the pair matches one of the observed reservation layouts.
+    """
     base, top, mode = writable
     gap, limit, gap_mode = guard
     return (
@@ -70,7 +82,13 @@ def _is_wasm_reservation(
 
 
 def _read_failure(error: OSError) -> str:
-    """Name a failed map read without echoing the path or the system's text."""
+    """Name a failed map read without echoing the path or the system's text.
+
+    Returns
+    -------
+    str
+        A fixed reason: ``not found``, ``permission denied`` or ``read failed``.
+    """
     match error:
         case FileNotFoundError() | ProcessLookupError():
             return "not found"
@@ -140,7 +158,13 @@ def describe(wasm: WasmMap) -> str:
 
 
 def _summary(sizes: tuple[int, ...]) -> str:
-    """Describe measured WebAssembly memories, largest first."""
+    """Describe measured WebAssembly memories, largest first.
+
+    Returns
+    -------
+    str
+        The largest memory against the 32-bit limit, then any others.
+    """
     largest, *others = sizes
     summary = (
         f"WASM heap {largest}/{WASM_LIMIT_MIB} MiB "
